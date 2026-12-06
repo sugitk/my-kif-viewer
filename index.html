@@ -1,0 +1,3374 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>将棋棋譜ビューア・評価値グラフ＆変化検討ツール</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&family=Noto+Serif+JP:wght@600;700;900&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Noto Sans JP', sans-serif;
+      background-color: #f3efe6;
+      color: #272018;
+      overflow-x: hidden;
+    }
+    .font-shogi {
+      font-family: 'Noto Serif JP', serif;
+    }
+    /* 本榧風将棋盤 */
+    .shogi-board {
+      background: linear-gradient(145deg, #e7bc6c 0%, #dda952 50%, #d29b41 100%);
+      box-shadow: 0 12px 28px -6px rgba(42, 28, 10, 0.34), inset 0 0 0 2px #7a501e;
+    }
+    .shogi-cell {
+      border-right: 1px solid rgba(72, 46, 16, 0.75);
+      border-bottom: 1px solid rgba(72, 46, 16, 0.75);
+      position: relative;
+      user-select: none;
+      transition: background-color 0.12s ease;
+    }
+    .shogi-cell:hover {
+      background-color: rgba(255, 249, 224, 0.38);
+    }
+    .shogi-cell.last-to {
+      background-color: rgba(220, 38, 38, 0.25);
+    }
+    .shogi-cell.last-from {
+      background-color: rgba(234, 88, 12, 0.16);
+    }
+    .shogi-cell.selected {
+      background-color: rgba(37, 99, 235, 0.32);
+      box-shadow: inset 0 0 0 2px #2563eb;
+    }
+    /* 星（盤上の4つの黒点） */
+    .star-dot {
+      position: absolute;
+      width: 7px;
+      height: 7px;
+      background-color: #3a230a;
+      border-radius: 9999px;
+      transform: translate(-50%, -50%);
+      z-index: 5;
+      pointer-events: none;
+    }
+    /* 将棋の駒 */
+    .shogi-piece {
+      width: 84%;
+      height: 88%;
+      background: linear-gradient(180deg, #fef7e6 0%, #f0deb7 100%);
+      clip-path: polygon(50% 4%, 88% 22%, 96% 96%, 4% 96%, 12% 22%);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      filter: drop-shadow(0 2px 2px rgba(40, 24, 8, 0.44));
+      transition: transform 0.14s ease;
+      cursor: pointer;
+    }
+    .shogi-piece.face-down {
+      transform: rotate(180deg);
+    }
+    .shogi-piece.face-up {
+      transform: rotate(0deg);
+    }
+    .shogi-piece.promoted {
+      color: #b91c1c;
+    }
+    .shogi-piece.unpromoted {
+      color: #1e1710;
+    }
+    /* 駒台 */
+    .komadai {
+      background: linear-gradient(180deg, #d8a759 0%, #c79341 100%);
+      border: 1.5px solid #7a501e;
+      box-shadow: inset 0 1px 4px rgba(255, 255, 255, 0.36), 0 3px 8px rgba(42, 28, 10, 0.15);
+    }
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: rgba(0, 0, 0, 0.05);
+      border-radius: 4px;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(120, 95, 65, 0.35);
+      border-radius: 4px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: rgba(120, 95, 65, 0.55);
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- ヘッダー -->
+  <header class="bg-[#2a2016] text-[#f7f0e3] shadow-md border-b border-[#4a3928]">
+    <div class="max-w-7xl mx-auto px-3 sm:px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-9 h-9 rounded-xl bg-amber-600 flex items-center justify-center font-shogi font-bold text-xl text-white shadow shrink-0">
+          棋
+        </div>
+        <div class="min-w-0">
+          <h1 class="text-sm sm:text-lg font-bold tracking-wide flex flex-wrap items-center gap-2">
+            <span>将棋棋譜ビューア・評価値グラフ＆変化検討ツール</span>
+            <span class="text-[11px] font-normal px-2 py-0.5 rounded-md bg-amber-800/80 text-amber-100 border border-amber-600/40">Alpha-Beta探索＆Multi-PV候補手搭載</span>
+          </h1>
+          <p id="gameMetaSubtitle" class="text-xs text-stone-300 truncate mt-0.5">
+            棋譜未読込（平手初期配置・0手目） ｜ 「KIF読込・貼付」から棋譜を読み込むとグラフと急変ポイントを解析します
+          </p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+        <button id="openKifModalBtn" class="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 active:scale-95 text-xs sm:text-sm font-bold text-white shadow-sm transition flex items-center gap-1.5">
+          <span>📋</span> KIF読込・貼付
+        </button>
+        <button id="openBatchModalBtn" class="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 active:scale-95 text-xs sm:text-sm font-bold text-white shadow-sm transition flex items-center gap-1.5">
+          <span>📊</span> 複数KIF分析
+        </button>
+        <button id="flipBoardBtn" class="px-3 py-2 rounded-xl bg-stone-700 hover:bg-stone-600 active:scale-95 text-xs sm:text-sm font-medium text-amber-100 border border-stone-500 transition flex items-center gap-1">
+          <span>⇅</span> 盤面反転
+        </button>
+        <button id="toggleHelpBtn" class="px-3 py-2 rounded-xl bg-stone-800 hover:bg-stone-700 active:scale-95 text-xs sm:text-sm font-medium text-stone-200 border border-stone-600 transition">
+          使い方
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- 操作ガイド（折りたたみ） -->
+  <div id="helpBanner" class="hidden bg-amber-50 border-b border-amber-200 text-amber-950 px-4 py-3 text-xs sm:text-sm">
+    <div class="max-w-7xl mx-auto flex flex-wrap items-start justify-between gap-2">
+      <div class="space-y-1">
+        <p class="font-bold">💡 使い方ガイド：</p>
+        <ul class="list-disc list-inside space-y-0.5 text-amber-900">
+          <li><strong>KIF読み込み：</strong> 右上の「KIF読込・貼付」からKIFテキストの貼り付け、または <code>.kif</code> / <code>.kifu</code> / <code>.txt</code> ファイルを選択してください。</li>
+          <li><strong>駒の向き：</strong> 視点に応じて上側（相手側）の駒は下向き、下側（手前側）の駒は上向きで表示されます。「盤面反転」で視点を切り替えられます。</li>
+          <li><strong>評価値グラフ＆急変ポイント：</strong> グラフをクリックするか、急変ポイントの「その局面へ移動」「1手前から変化を試す」を押して検討できます。</li>
+          <li><strong>自由検討モード：</strong> どの局面でも盤上の駒や持ち駒をクリックして動かすと自由に変化を試せ、「本譜に戻る」で元の棋譜へ復帰できます。</li>
+        </ul>
+      </div>
+      <button id="closeHelpBtn" class="px-3 py-1 rounded-lg bg-amber-200 hover:bg-amber-300 text-amber-950 font-medium text-xs">閉じる</button>
+    </div>
+  </div>
+
+  <!-- 次の一手ミニドリル 通知・結果バー -->
+  <div id="drillBanner" class="hidden bg-emerald-950 text-emerald-50 px-4 py-2.5 shadow-inner border-b border-emerald-700">
+    <div class="max-w-7xl mx-auto flex flex-col gap-2">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2 text-xs sm:text-sm">
+          <span class="px-2 py-0.5 rounded-md bg-emerald-600 text-white font-bold text-xs">🎯 次の一手ドリル</span>
+          <span id="drillPromptText" class="font-medium">答え（評価値・AI候補手）を隠しています。盤上の駒を動かして最善の1手を指してください！</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="drillRevealBtn" class="px-2.5 py-1 rounded-lg bg-emerald-800 hover:bg-emerald-700 text-emerald-100 border border-emerald-600 text-xs font-medium transition">
+            👀 答えを見る（ギブアップ）
+          </button>
+          <button id="drillNextProblemBtn" class="hidden px-3 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold text-xs shadow transition">
+            次の急変問題へ ▶
+          </button>
+          <button id="exitDrillBtn" class="px-3 py-1 rounded-lg bg-stone-700 hover:bg-stone-600 text-white font-bold text-xs transition">
+            ✕ ドリル終了
+          </button>
+        </div>
+      </div>
+      <!-- ドリル採点結果パネル（着手後に展開） -->
+      <div id="drillResultPanel" class="hidden bg-emerald-900/85 border border-emerald-700 rounded-xl p-2.5 text-xs space-y-1.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div id="drillGradeBadge" class="font-bold text-sm text-amber-300"></div>
+          <div id="drillScoreCompareText" class="font-mono text-emerald-100"></div>
+        </div>
+        <p id="drillFeedbackDetail" class="text-emerald-100/95 leading-relaxed"></p>
+      </div>
+    </div>
+  </div>
+
+  <!-- 自由検討モード通知バー -->
+  <div id="variationBanner" class="hidden bg-indigo-900 text-white px-4 py-2 shadow-inner">
+    <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-2 text-xs sm:text-sm">
+        <span class="px-2 py-0.5 rounded-md bg-indigo-500 font-bold text-xs">自由検討モード</span>
+        <span id="variationDescription" class="font-medium">本譜から分岐して検討中です</span>
+      </div>
+      <div class="flex items-center gap-2">
+        <button id="varPrevBtn" class="hidden px-2.5 py-1 rounded-lg bg-indigo-700 hover:bg-indigo-600 text-xs font-medium">◀ 分岐1手戻る</button>
+        <button id="varNextBtn" class="hidden px-2.5 py-1 rounded-lg bg-indigo-700 hover:bg-indigo-600 text-xs font-medium">分岐1手進む ▶</button>
+        <button id="returnMainBtn" class="px-3 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold text-xs shadow transition">
+          ↩ 本譜に戻る
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- メインコンテンツ -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-4 py-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+
+    <!-- 左カラム：将棋盤＋駒台＋ナビゲーション（7カラム） -->
+    <section class="lg:col-span-7 flex flex-col items-center bg-white/95 rounded-2xl p-3 sm:p-4 shadow-sm border border-stone-200/90">
+
+      <!-- 上側駒台（通常：後手△、反転時：先手▲） -->
+      <div class="w-full max-w-[520px] mb-2">
+        <div class="flex items-center justify-between text-xs font-bold text-stone-700 mb-1 px-1">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span id="topPlayerMark" class="inline-flex w-4 h-4 rounded bg-stone-800 text-white text-[10px] items-center justify-center shrink-0">△</span>
+            <span id="topPlayerLabel" class="truncate">後手</span>
+            <span id="topTurnBadge" class="hidden ml-1 px-1.5 py-0.5 rounded bg-rose-600 text-white text-[10px] shrink-0">手番</span>
+          </div>
+          <span class="text-stone-500 font-normal text-[11px] shrink-0">持ち駒（クリックで打つ）</span>
+        </div>
+        <div id="topHand" class="komadai min-h-[44px] rounded-xl px-2.5 py-1.5 flex flex-wrap items-center gap-1.5">
+          <span class="text-xs text-stone-800/65 italic">持ち駒なし</span>
+        </div>
+      </div>
+
+      <!-- 盤面エリア -->
+      <div class="w-full max-w-[520px] select-none">
+        <div id="colLabels" class="grid grid-cols-9 pr-5 text-center text-xs font-bold text-stone-700 mb-0.5">
+          <div>９</div><div>８</div><div>７</div><div>６</div><div>５</div><div>４</div><div>３</div><div>２</div><div>１</div>
+        </div>
+
+        <div class="flex items-stretch">
+          <div class="relative flex-1 aspect-square shogi-board rounded-lg overflow-hidden border-2 border-[#6e471b]">
+            <div id="boardGrid" class="w-full h-full grid grid-cols-9 grid-rows-9"></div>
+            <!-- 星（4箇所） -->
+            <div class="star-dot" style="left: 33.333%; top: 33.333%;"></div>
+            <div class="star-dot" style="left: 66.666%; top: 33.333%;"></div>
+            <div class="star-dot" style="left: 33.333%; top: 66.666%;"></div>
+            <div class="star-dot" style="left: 66.666%; top: 66.666%;"></div>
+          </div>
+
+          <div id="rowLabels" class="w-5 grid grid-rows-9 items-center text-center text-xs font-bold text-stone-700 pl-1 font-shogi">
+            <div>一</div><div>二</div><div>三</div><div>四</div><div>五</div><div>六</div><div>七</div><div>八</div><div>九</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 下側駒台（通常：先手▲、反転時：後手△） -->
+      <div class="w-full max-w-[520px] mt-2">
+        <div class="flex items-center justify-between text-xs font-bold text-stone-700 mb-1 px-1">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span id="bottomPlayerMark" class="inline-flex w-4 h-4 rounded bg-amber-600 text-white text-[10px] items-center justify-center shrink-0">▲</span>
+            <span id="bottomPlayerLabel" class="truncate">先手</span>
+            <span id="bottomTurnBadge" class="ml-1 px-1.5 py-0.5 rounded bg-amber-600 text-white text-[10px] shrink-0">手番</span>
+          </div>
+          <span class="text-stone-500 font-normal text-[11px] shrink-0">持ち駒（クリックで打つ）</span>
+        </div>
+        <div id="bottomHand" class="komadai min-h-[44px] rounded-xl px-2.5 py-1.5 flex flex-wrap items-center gap-1.5">
+          <span class="text-xs text-stone-800/65 italic">持ち駒なし</span>
+        </div>
+      </div>
+
+      <!-- 局面ステータス＆評価値＆手数操作ボタン -->
+      <div class="w-full max-w-[520px] mt-3 pt-3 border-t border-stone-200 flex flex-col gap-2">
+        <div class="flex flex-wrap items-center justify-between gap-2 bg-stone-100 rounded-xl px-3 py-2 border border-stone-200">
+          <div class="text-xs sm:text-sm font-bold text-stone-800" id="currentMoveText">
+            開始局面（0手目）
+          </div>
+          <div class="flex items-center gap-2 text-xs">
+            <span id="currentEvalBadge" class="px-2 py-0.5 rounded-md font-mono font-bold bg-stone-200 text-stone-700">
+              評価値: 0 (互角)
+            </span>
+            <span class="text-stone-500" id="currentTimeText"></span>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-5 gap-1.5">
+          <button id="btnFirst" title="開始局面へ (Home)" class="p-2.5 rounded-xl bg-stone-200 hover:bg-stone-300 active:scale-95 font-bold text-stone-800 text-xs sm:text-sm transition">
+            |◀ 初手
+          </button>
+          <button id="btnPrev" title="1手戻る (←)" class="p-2.5 rounded-xl bg-stone-200 hover:bg-stone-300 active:scale-95 font-bold text-stone-800 text-xs sm:text-sm transition">
+            ◀ 戻る
+          </button>
+          <button id="btnNext" title="1手進む (→)" class="p-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 active:scale-95 font-bold text-white text-xs sm:text-sm shadow-sm transition">
+            進む ▶
+          </button>
+          <button id="btnLast" title="最終手へ (End)" class="p-2.5 rounded-xl bg-stone-200 hover:bg-stone-300 active:scale-95 font-bold text-stone-800 text-xs sm:text-sm transition">
+            最終 ▶|
+          </button>
+          <button id="btnAutoPlay" title="自動再生 / 停止" class="p-2.5 rounded-xl bg-stone-700 hover:bg-stone-600 active:scale-95 font-medium text-amber-100 text-xs transition">
+            ▶ 自動
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 右カラム：評価値グラフ＋急変ポイント＋棋譜一覧（5カラム） -->
+    <section class="lg:col-span-5 flex flex-col gap-4">
+
+      <!-- 評価値推移グラフ -->
+      <div class="bg-white rounded-2xl shadow-sm border border-stone-200 overflow-hidden">
+        <div class="bg-[#36291d] text-amber-50 px-4 py-2.5 flex items-center justify-between">
+          <h2 class="text-sm font-bold flex items-center gap-1.5">
+            <span>📈</span> 形勢・評価値グラフ
+          </h2>
+          <div class="flex items-center gap-2 text-[11px]">
+            <span class="text-amber-300">▲先手有利 (+)</span>
+            <span class="text-stone-400">/</span>
+            <span class="text-rose-300">△後手有利 (-)</span>
+          </div>
+        </div>
+
+        <div class="p-3 bg-stone-50/70">
+          <div class="relative w-full h-[150px] bg-white rounded-xl border border-stone-200 overflow-hidden">
+            <canvas id="evalChartCanvas" class="w-full h-full block cursor-pointer"></canvas>
+            <div id="emptyChartOverlay" class="absolute inset-0 bg-stone-50/95 flex flex-col items-center justify-center p-4 text-center">
+              <p class="text-xs font-bold text-stone-700 mb-1">棋譜が読み込まれていません</p>
+              <p class="text-[11px] text-stone-500 mb-2.5">KIFを読み込むと全手数の評価値グラフと急変ポイントが表示されます</p>
+              <button id="overlayLoadKifBtn" class="px-3.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold shadow-sm transition">
+                📋 KIF読込・貼付を開く
+              </button>
+            </div>
+          </div>
+          <div class="flex items-center justify-between text-[11px] text-stone-500 mt-1.5">
+            <span>グラフ上をクリックで該当手数へジャンプ</span>
+            <span id="evalSummaryText" class="font-medium text-stone-700"></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- AI推奨候補手・変化手順（Multi-PV） -->
+      <div class="bg-white rounded-2xl shadow-sm border border-stone-200 overflow-hidden">
+        <div class="px-4 py-2.5 bg-[#232946] text-indigo-50 flex items-center justify-between gap-2">
+          <h2 class="text-sm font-bold flex items-center gap-1.5">
+            <span>🧠</span> 候補手・読み筋（Multi-PV）
+          </h2>
+          <div class="flex items-center gap-1.5">
+            <span id="pvStatusBadge" class="text-[11px] px-2 py-0.5 rounded bg-indigo-900/90 text-indigo-200 font-mono">
+              3手読み＋静止探索
+            </span>
+            <button id="deepAnalyzeBtn" title="この局面をさらに深く探索します" class="px-2 py-0.5 rounded bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold text-[11px] transition">
+              🔍 深読み
+            </button>
+          </div>
+        </div>
+        <div id="candidateMovesContainer" class="p-2.5 space-y-2 text-xs max-h-[260px] overflow-y-auto">
+          <div class="text-stone-500 text-center py-4">
+            棋譜を読み込むか駒を動かすと、現在の局面の推奨候補手（上位3手）と読み筋（変化手順）を表示します。
+          </div>
+        </div>
+      </div>
+
+      <!-- 急変ポイント -->
+      <div class="bg-white rounded-2xl shadow-sm border border-stone-200 overflow-hidden">
+        <div class="px-4 py-2.5 bg-stone-100 border-b border-stone-200 flex flex-wrap items-center justify-between gap-1.5">
+          <div class="flex items-center gap-1.5">
+            <h2 class="text-sm font-bold text-stone-800 flex items-center gap-1.5">
+              <span>⚡</span> 評価値急変ポイント
+            </h2>
+            <span id="turningPointCountBadge" class="text-[11px] px-2 py-0.5 rounded-full bg-stone-200 text-stone-700 font-bold">
+              0件
+            </span>
+          </div>
+          <label class="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-lg cursor-pointer select-none">
+            <input type="checkbox" id="openingOnlyFilter" class="rounded text-emerald-600 focus:ring-emerald-500" />
+            <span>序中盤(1〜45手)のみ</span>
+          </label>
+        </div>
+
+        <div id="turningPointsContainer" class="max-h-[230px] overflow-y-auto divide-y divide-stone-100 p-2">
+          <div class="py-6 text-center text-xs text-stone-500">
+            KIFを読み込むと、評価値が大きく変動した局面を自動抽出し、変動幅と要因を表示します。
+          </div>
+        </div>
+      </div>
+
+      <!-- 棋譜一覧 -->
+      <div class="bg-white rounded-2xl shadow-sm border border-stone-200 flex flex-col h-[270px]">
+        <div class="px-4 py-2.5 bg-stone-100 border-b border-stone-200 flex items-center justify-between">
+          <h2 id="moveListHeader" class="text-sm font-bold text-stone-800">棋譜一覧（0手）</h2>
+          <span class="text-[11px] text-stone-500">クリックで局面移動</span>
+        </div>
+        <div id="moveListContainer" class="flex-1 overflow-y-auto divide-y divide-stone-100 text-xs sm:text-sm"></div>
+      </div>
+
+    </section>
+
+    <!-- ==================== 弱点抽出・次の一手生成（全幅行） ==================== -->
+    <div id="analysisTabs" class="lg:col-span-12 bg-white border-b border-stone-200 shadow-sm">
+      <div class="px-4 py-2 flex flex-wrap items-center gap-2">
+        <span class="text-xs font-bold text-stone-600">解析モード</span>
+        <button id="modeWeaknessBtn" class="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold shadow-sm transition">🎯 弱点抽出</button>
+        <button id="modeDrillGenBtn" class="px-3 py-1.5 rounded-lg bg-stone-200 hover:bg-stone-300 text-stone-700 text-xs font-bold transition">✨ 次の一手生成</button>
+        <div class="ml-auto flex items-center gap-2">
+          <select id="deepSearchDepth" class="text-xs px-2 py-1 rounded-lg border border-stone-300 bg-white text-stone-700" title="深読み探索深度（Worker）">
+            <option value="8">深さ 8</option>
+            <option value="10" selected>深さ 10</option>
+            <option value="12">深さ 12</option>
+          </select>
+          <span id="workerStatusBadge" class="text-[10px] px-2 py-0.5 rounded-full bg-stone-100 text-stone-600 font-bold">待機中</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 弱点抽出パネル -->
+    <section id="weaknessPanel" class="hidden lg:col-span-12 bg-white border-t border-stone-200 shadow-sm">
+      <div class="px-4 py-3 grid gap-4 lg:grid-cols-2">
+        <div>
+          <h3 class="text-sm font-bold text-stone-800 flex items-center gap-1.5 mb-1">📊 弱点統計（見逃し × 手帯）</h3>
+          <div id="weaknessStatsContainer" class="space-y-2">
+            <p class="text-xs text-stone-400">KIFを読み込むと自動集計されます。</p>
+          </div>
+        </div>
+        <div>
+          <h3 class="text-sm font-bold text-stone-800 mb-1">🕸️ 停滞盤面検出（玉を動かさず手番が滞留）</h3>
+          <div id="stallContainer" class="space-y-2">
+            <p class="text-xs text-stone-400">KIFを読み込むと自動検出されます。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 次の一手生成（ドリル）パネル -->
+    <section id="drillGenPanel" class="hidden lg:col-span-12 bg-white border-t border-stone-200 shadow-sm">
+      <div class="px-4 py-3">
+        <h3 class="text-sm font-bold text-stone-800 mb-2">✨ 出題ドリル生成</h3>
+        <div id="drillGenControls" class="flex flex-wrap gap-2 items-center">
+          <button id="drillGenReceivingBtn" class="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold shadow-sm">🛡️ 受け方問題</button>
+          <button id="drillGenSiegeBtn" class="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold shadow-sm">⚔️ 包囲崩し</button>
+          <button id="drillGenJoseiBtn" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-sm">📖 序盤定石</button>
+          <button id="drillGenMateBtn" class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold shadow-sm">🚩 待ち詰み</button>
+          <span id="drillGenStatusText" class="text-xs text-stone-400">KIFを読み込むと利用できます</span>
+        </div>
+        <div id="drillListContainer" class="mt-2 grid gap-2 sm:grid-cols-2"></div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- 成り・不成 選択モーダル -->
+  <div id="promoteModal" class="hidden fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-xs w-full p-5 shadow-xl border border-stone-200 text-center space-y-4">
+      <h3 class="text-base font-bold text-stone-900">駒を成りますか？</h3>
+      <p class="text-xs text-stone-600">敵陣への移動（または敵陣からの移動）です。</p>
+      <div class="grid grid-cols-2 gap-3">
+        <button id="promoteYesBtn" class="p-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-sm shadow">
+          成る
+        </button>
+        <button id="promoteNoBtn" class="p-2.5 rounded-xl bg-stone-200 hover:bg-stone-300 text-stone-800 font-bold text-sm">
+          不成
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- KIF読込モーダル -->
+  <div id="kifModal" class="hidden fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-xl w-full p-5 shadow-xl border border-stone-200 space-y-3">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-bold text-stone-900 flex items-center gap-2">
+          <span>📋</span> KIF形式の棋譜を読み込む
+        </h3>
+        <button id="closeKifModalBtn" class="p-1.5 text-stone-400 hover:text-stone-700 font-bold text-lg">✕</button>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-2 bg-stone-50 p-2.5 rounded-xl border border-stone-200">
+        <span class="text-xs text-stone-600">KIFテキストを貼り付けるか、ローカルファイルを選択：</span>
+        <label class="cursor-pointer px-3 py-1.5 rounded-lg bg-stone-800 hover:bg-stone-700 text-white text-xs font-bold transition">
+          📂 ファイル選択 (.kif/.kifu/.txt)
+          <input type="file" id="kifFileInput" accept=".kif,.kifu,.txt" class="hidden" />
+        </label>
+      </div>
+
+      <textarea id="kifInputTextarea" rows="10" class="w-full rounded-xl border border-stone-300 p-3 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-amber-500" placeholder="# ----  KIF形式  ----&#10;先手：...&#10;後手：...&#10;   1 ７六歩(77) ( 0:01/00:00:01)&#10;..."></textarea>
+
+      <div id="kifErrorMsg" class="hidden text-xs text-rose-600 font-medium"></div>
+
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+        <button id="clearBoardBtn" class="px-3 py-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-medium">
+          初期配置（0手目）に戻す
+        </button>
+        <div class="flex gap-2">
+          <button id="cancelKifBtn" class="px-4 py-2 rounded-xl bg-stone-200 hover:bg-stone-300 text-stone-800 text-xs font-bold">
+            キャンセル
+          </button>
+          <button id="loadKifSubmitBtn" class="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold shadow">
+            読み込んで解析する
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 複数KIF一括分析モーダル（序中盤の苦手パターン集計） -->
+  <div id="batchModal" class="hidden fixed inset-0 bg-black/55 z-50 flex items-center justify-center p-3 sm:p-4">
+    <div class="bg-white rounded-2xl max-w-4xl w-full max-h-[90vh] flex flex-col shadow-2xl border border-stone-200 overflow-hidden">
+      <div class="px-5 py-3.5 bg-[#1f3a2e] text-emerald-50 flex items-center justify-between shrink-0">
+        <div class="flex items-center gap-2">
+          <span class="text-lg">📊</span>
+          <div>
+            <h3 class="text-sm sm:text-base font-bold">複数KIF一括分析：序盤〜中盤入り口の傾向レポート</h3>
+            <p class="text-[11px] text-emerald-200">複数の棋譜をまとめて解析し、手数帯別の形勢推移や序中盤（1〜45手目）の急変傾向を集計します</p>
+          </div>
+        </div>
+        <button id="closeBatchModalBtn" class="p-1.5 text-emerald-200 hover:text-white font-bold text-lg">✕</button>
+      </div>
+
+      <div class="p-4 sm:p-5 overflow-y-auto space-y-4 flex-1">
+        <!-- ファイル選択＆プレイヤー名フィルタ -->
+        <div class="grid grid-cols-1 md:grid-cols-12 gap-3 bg-stone-50 p-3.5 rounded-xl border border-stone-200">
+          <div class="md:col-span-7 flex flex-col justify-between gap-2">
+            <label class="text-xs font-bold text-stone-700">1. 解析するKIFファイルを複数選択（Shift / Ctrl で複数選択可）</label>
+            <div id="batchDropZone" class="border-2 border-dashed border-emerald-400 bg-emerald-50/50 hover:bg-emerald-50 rounded-xl p-3 text-center cursor-pointer transition">
+              <p class="text-xs font-bold text-emerald-900">📂 ここをクリックして複数の .kif / .txt ファイルを選択（またはドラッグ＆ドロップ）</p>
+              <p id="batchFileCountLabel" class="text-[11px] text-stone-600 mt-0.5">現在 0 局読み込み済み</p>
+              <input type="file" id="batchKifInput" accept=".kif,.kifu,.txt" multiple class="hidden" />
+            </div>
+          </div>
+
+          <div class="md:col-span-5 flex flex-col justify-between gap-2">
+            <label class="text-xs font-bold text-stone-700">2. 自分の対局者名（先後自動判定用・任意）</label>
+            <div class="space-y-1.5">
+              <input type="text" id="batchPlayerNameInput" placeholder="例: sugimura（空欄時は全対局を先手基準で集計）" class="w-full rounded-lg border border-stone-300 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+              <div class="flex items-center gap-2">
+                <button id="recalcBatchBtn" class="flex-1 py-1.5 px-3 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-bold transition">
+                  🔄 この名前で再集計
+                </button>
+                <button id="clearBatchBtn" class="py-1.5 px-2.5 rounded-lg bg-stone-200 hover:bg-stone-300 text-stone-700 text-xs font-medium transition">
+                  クリア
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 解析結果エリア -->
+        <div id="batchEmptyState" class="py-10 text-center text-xs text-stone-500 border border-dashed border-stone-200 rounded-xl">
+          複数のKIFファイルを選択すると、ここに手数帯別の平均評価値グラフと序中盤ワースト急変ランキングが表示されます。
+        </div>
+
+        <div id="batchResultsArea" class="hidden space-y-4">
+          <!-- サマリーカード -->
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5" id="batchSummaryCards"></div>
+
+          <!-- 手数帯別 平均評価値推移（全体 / 先手番 / 後手番） -->
+          <div class="bg-white rounded-xl border border-stone-200 p-3.5 space-y-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h4 class="text-xs sm:text-sm font-bold text-stone-800">📈 手数帯別の平均評価値（自分視点：+なら有利 / -なら不利）</h4>
+              <span class="text-[11px] text-stone-500">10手・20手・30手・40手・50手時点の平均形勢</span>
+            </div>
+            <div id="batchMilestoneBars" class="space-y-2.5"></div>
+          </div>
+
+          <!-- 序中盤（1〜45手目）ワースト急変ランキング -->
+          <div class="bg-white rounded-xl border border-stone-200 overflow-hidden">
+            <div class="px-3.5 py-2.5 bg-stone-100 border-b border-stone-200 flex items-center justify-between">
+              <h4 class="text-xs sm:text-sm font-bold text-stone-800">⚡ 序中盤（1〜45手目）の急変ポイント一覧（クリックで盤面読込＆ドリルへ）</h4>
+              <span id="batchTpTotalBadge" class="text-[11px] px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 font-bold">0件</span>
+            </div>
+            <div id="batchWorstList" class="divide-y divide-stone-100 max-h-[260px] overflow-y-auto text-xs"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 通知トースト -->
+  <div id="toastBox" class="fixed bottom-4 right-4 bg-stone-900 text-white text-xs sm:text-sm px-4 py-2.5 rounded-xl shadow-lg opacity-0 pointer-events-none transition-opacity duration-200 z-50">
+  </div>
+
+<!-- ==================== 外部モジュール（解析エンジン拡張 / ドリル生成） ==================== -->
+<script src="app/analysis.js"></script>
+<script src="app/drills.js"></script>
+
+<script>
+/**
+ * 駒種定数と変換テーブル
+ */
+const PIECE_NAMES = {
+  FU: '歩', KY: '香', KE: '桂', GI: '銀', KI: '金', KA: '角', HI: '飛', OU: '玉',
+  TO: 'と', NY: '成香', NK: '成桂', NG: '成銀', UM: '馬', RY: '龍'
+};
+
+const PROMOTE_MAP = {
+  FU: 'TO', KY: 'NY', KE: 'NK', GI: 'NG', KA: 'UM', HI: 'RY'
+};
+
+const UNPROMOTE_MAP = {
+  TO: 'FU', NY: 'KY', NK: 'KE', NG: 'GI', UM: 'KA', RY: 'HI',
+  FU: 'FU', KY: 'KY', KE: 'KE', GI: 'GI', KI: 'KI', KA: 'KA', HI: 'HI', OU: 'OU'
+};
+
+const KANJI_TO_PIECE = {
+  '歩': 'FU', '香': 'KY', '桂': 'KE', '銀': 'GI', '金': 'KI', '角': 'KA', '飛': 'HI', '玉': 'OU', '王': 'OU',
+  'と': 'TO', '成香': 'NY', '杏': 'NY', '成桂': 'NK', '圭': 'NK', '成銀': 'NG', '全': 'NG', '馬': 'UM', '龍': 'RY', '竜': 'RY'
+};
+
+const DIGIT_MAP = {
+  '１': 1, '２': 2, '３': 3, '４': 4, '５': 5, '６': 6, '７': 7, '８': 8, '９': 9,
+  '1': 1, '2': 2, '3': 3, '4': 4, '5': 5, '6': 6, '7': 7, '8': 8, '9': 9
+};
+
+const KANJI_ROW_MAP = {
+  '一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9,
+  '１': 1, '２': 2, '３': 3, '４': 4, '５': 5, '６': 6, '７': 7, '８': 8, '９': 9,
+  '1': 1, '2': 2, '3': 3, '4': 4, '5': 5, '6': 6, '7': 7, '8': 8, '9': 9
+};
+
+const NUM_TO_ZENKAKU = ['', '１', '２', '３', '４', '５', '６', '７', '８', '９'];
+const NUM_TO_KANJI_ROW = ['', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
+const HAND_ORDER = ['HI', 'KA', 'KI', 'GI', 'KE', 'KY', 'FU'];
+
+function normalizeKifText(str) {
+  return String(str || '')
+    .replace(/\u3000/g, ' ')
+    .replace(/[１-９]/g, ch => String(DIGIT_MAP[ch] || ch));
+}
+
+function parseCol(ch) {
+  return DIGIT_MAP[ch] || null;
+}
+
+function parseRow(ch) {
+  return KANJI_ROW_MAP[ch] || null;
+}
+
+/**
+ * 駒の移動可能範囲判定
+ * col: 1..9 (1筋..9筋), row: 1..9 (一段..九段)
+ * SENTE: 前進は row - 1, GOTE: 前進は row + 1
+ */
+function canPieceReach(board, owner, pieceType, fromCol, fromRow, toCol, toRow) {
+  if (fromCol === toCol && fromRow === toRow) return false;
+  const dc = toCol - fromCol;
+  const dr = toRow - fromRow;
+  const dir = owner === 'SENTE' ? -1 : 1;
+
+  const isPathClear = () => {
+    const stepC = Math.sign(dc);
+    const stepR = Math.sign(dr);
+    let c = fromCol + stepC;
+    let r = fromRow + stepR;
+    while (c !== toCol || r !== toRow) {
+      if (c < 1 || c > 9 || r < 1 || r > 9) return false;
+      if (board[r][c] !== null) return false;
+      c += stepC;
+      r += stepR;
+    }
+    return true;
+  };
+
+  const isGoldMove = () => {
+    if (dr === dir && Math.abs(dc) <= 1) return true;
+    if (dr === 0 && Math.abs(dc) === 1) return true;
+    if (dr === -dir && dc === 0) return true;
+    return false;
+  };
+
+  switch (pieceType) {
+    case 'FU':
+      return dc === 0 && dr === dir;
+    case 'KY':
+      return dc === 0 && Math.sign(dr) === dir && isPathClear();
+    case 'KE':
+      return Math.abs(dc) === 1 && dr === dir * 2;
+    case 'GI':
+      if (dr === dir && Math.abs(dc) <= 1) return true;
+      if (dr === -dir && Math.abs(dc) === 1) return true;
+      return false;
+    case 'KI':
+    case 'TO':
+    case 'NY':
+    case 'NK':
+    case 'NG':
+      return isGoldMove();
+    case 'OU':
+      return Math.abs(dc) <= 1 && Math.abs(dr) <= 1;
+    case 'KA':
+      return Math.abs(dc) === Math.abs(dr) && Math.abs(dc) >= 1 && isPathClear();
+    case 'HI':
+      return (dc === 0 || dr === 0) && (Math.abs(dc) + Math.abs(dr) >= 1) && isPathClear();
+    case 'UM':
+      if (Math.abs(dc) === Math.abs(dr) && Math.abs(dc) >= 1 && isPathClear()) return true;
+      return Math.abs(dc) <= 1 && Math.abs(dr) <= 1;
+    case 'RY':
+      if ((dc === 0 || dr === 0) && (Math.abs(dc) + Math.abs(dr) >= 1) && isPathClear()) return true;
+      return Math.abs(dc) <= 1 && Math.abs(dr) <= 1;
+    default:
+      return false;
+  }
+}
+
+/**
+ * 盤面から該当手番の駒を検索する
+ * 成り移動（promote === true）の場合、移動元は未成り駒（UNPROMOTE_MAP[targetPieceType]）を優先する
+ */
+function findMatchingSourceSquare(board, owner, targetPieceType, promote, toCol, toRow) {
+  const baseForPromo = UNPROMOTE_MAP[targetPieceType] || targetPieceType;
+  const desiredTypes = promote ? [baseForPromo, targetPieceType] : [targetPieceType, baseForPromo];
+
+  for (const dtype of desiredTypes) {
+    const reachable = [];
+    const anySquare = [];
+    for (let r = 1; r <= 9; r++) {
+      for (let c = 1; c <= 9; c++) {
+        const p = board[r][c];
+        if (!p || p.owner !== owner) continue;
+        if (p.type === dtype) {
+          anySquare.push([c, r]);
+          if (canPieceReach(board, owner, p.type, c, r, toCol, toRow)) {
+            reachable.push([c, r]);
+          }
+        }
+      }
+    }
+    if (reachable.length === 1) return reachable[0];
+    if (reachable.length > 1) {
+      reachable.sort((a, b) => (Math.abs(a[0] - toCol) + Math.abs(a[1] - toRow)) - (Math.abs(b[0] - toCol) + Math.abs(b[1] - toRow)));
+      return reachable[0];
+    }
+    if (anySquare.length === 1) return anySquare[0];
+    if (anySquare.length > 1) {
+      anySquare.sort((a, b) => (Math.abs(a[0] - toCol) + Math.abs(a[1] - toRow)) - (Math.abs(b[0] - toCol) + Math.abs(b[1] - toRow)));
+      return anySquare[0];
+    }
+  }
+  return null;
+}
+
+/**
+ * 平手初期盤面の生成
+ * board[row][col]: row 1..9 (一..九), col 1..9 (1..9)
+ */
+function createInitialState() {
+  const board = Array.from({ length: 10 }, () => Array(10).fill(null));
+  const place = (col, row, owner, type) => {
+    board[row][col] = { owner, type };
+  };
+
+  // 後手（上側: 1〜3段）
+  place(9, 1, 'GOTE', 'KY'); place(8, 1, 'GOTE', 'KE'); place(7, 1, 'GOTE', 'GI'); place(6, 1, 'GOTE', 'KI');
+  place(5, 1, 'GOTE', 'OU');
+  place(4, 1, 'GOTE', 'KI'); place(3, 1, 'GOTE', 'GI'); place(2, 1, 'GOTE', 'KE'); place(1, 1, 'GOTE', 'KY');
+  place(8, 2, 'GOTE', 'HI'); place(2, 2, 'GOTE', 'KA');
+  for (let c = 1; c <= 9; c++) place(c, 3, 'GOTE', 'FU');
+
+  // 先手（下側: 7〜9段）
+  for (let c = 1; c <= 9; c++) place(c, 7, 'SENTE', 'FU');
+  place(8, 8, 'SENTE', 'KA'); place(2, 8, 'SENTE', 'HI');
+  place(9, 9, 'SENTE', 'KY'); place(8, 9, 'SENTE', 'KE'); place(7, 9, 'SENTE', 'GI'); place(6, 9, 'SENTE', 'KI');
+  place(5, 9, 'SENTE', 'OU');
+  place(4, 9, 'SENTE', 'KI'); place(3, 9, 'SENTE', 'GI'); place(2, 9, 'SENTE', 'KE'); place(1, 9, 'SENTE', 'KY');
+
+  return {
+    board,
+    hands: {
+      SENTE: { HI: 0, KA: 0, KI: 0, GI: 0, KE: 0, KY: 0, FU: 0 },
+      GOTE: { HI: 0, KA: 0, KI: 0, GI: 0, KE: 0, KY: 0, FU: 0 }
+    },
+    turn: 'SENTE',
+    lastMove: null,
+    moveInfo: null
+  };
+}
+
+function cloneState(state) {
+  return {
+    board: state.board.map(row => row.map(cell => (cell ? { ...cell } : null))),
+    hands: {
+      SENTE: { ...state.hands.SENTE },
+      GOTE: { ...state.hands.GOTE }
+    },
+    turn: state.turn,
+    lastMove: state.lastMove
+      ? {
+          ...state.lastMove,
+          to: state.lastMove.to ? [...state.lastMove.to] : null,
+          from: state.lastMove.from ? [...state.lastMove.from] : null
+        }
+      : null,
+    moveInfo: state.moveInfo ? { ...state.moveInfo } : null
+  };
+}
+
+/**
+ * 厳密な1手適用（駒の複製・消失を絶対に防ぐ）
+ */
+function applyMoveStrict(prevState, move) {
+  const next = cloneState(prevState);
+  const owner = move.num ? (move.num % 2 === 1 ? 'SENTE' : 'GOTE') : next.turn;
+  const opponent = owner === 'SENTE' ? 'GOTE' : 'SENTE';
+  const [toCol, toRow] = move.to;
+
+  if (toCol < 1 || toCol > 9 || toRow < 1 || toRow > 9) {
+    next.turn = opponent;
+    return next;
+  }
+
+  let resolvedFrom = move.from ? [...move.from] : null;
+
+  if (move.isDrop) {
+    const baseType = UNPROMOTE_MAP[move.piece] || move.piece;
+    // 持ち駒から1枚減らす（0未満にはしない）
+    if ((next.hands[owner][baseType] || 0) > 0) {
+      next.hands[owner][baseType] -= 1;
+    }
+    // 移動先に万一駒があれば捕獲処理
+    const existing = next.board[toRow][toCol];
+    if (existing && existing.owner !== owner) {
+      const capBase = UNPROMOTE_MAP[existing.type];
+      if (capBase && capBase !== 'OU') {
+        next.hands[owner][capBase] = (next.hands[owner][capBase] || 0) + 1;
+      }
+    }
+    next.board[toRow][toCol] = { owner, type: baseType };
+    resolvedFrom = null;
+  } else {
+    // 移動元マスから手番の駒を取得し、必ず null にクリアする
+    let movingPiece = null;
+    if (resolvedFrom) {
+      const [fc, fr] = resolvedFrom;
+      if (fc >= 1 && fc <= 9 && fr >= 1 && fr <= 9) {
+        const candidate = next.board[fr][fc];
+        if (candidate && candidate.owner === owner) {
+          movingPiece = { ...candidate };
+          next.board[fr][fc] = null;
+        }
+      }
+    }
+
+    // 指定マスに該当駒がなかった場合は盤面から一致する駒を探して必ず移動元を空にする
+    if (!movingPiece) {
+      const found = findMatchingSourceSquare(next.board, owner, move.piece, move.promote, toCol, toRow);
+      if (found) {
+        const [fc, fr] = found;
+        const candidate = next.board[fr][fc];
+        if (candidate && candidate.owner === owner) {
+          movingPiece = { ...candidate };
+          next.board[fr][fc] = null;
+          resolvedFrom = [fc, fr];
+        }
+      }
+    }
+
+    if (!movingPiece) {
+      movingPiece = {
+        owner,
+        type: move.promote ? (PROMOTE_MAP[move.piece] || move.piece) : (move.piece || 'FU')
+      };
+    }
+
+    // 移動先の相手駒を捕獲し、成駒は元の駒種に戻して持ち駒に追加
+    const targetPiece = next.board[toRow][toCol];
+    if (targetPiece && targetPiece.owner !== owner) {
+      const capturedBase = UNPROMOTE_MAP[targetPiece.type];
+      if (capturedBase && capturedBase !== 'OU') {
+        next.hands[owner][capturedBase] = (next.hands[owner][capturedBase] || 0) + 1;
+      }
+    }
+
+    // 移動先に駒を配置
+    let finalType = movingPiece.type;
+    if (move.promote && PROMOTE_MAP[finalType]) {
+      finalType = PROMOTE_MAP[finalType];
+    }
+    next.board[toRow][toCol] = { owner, type: finalType };
+  }
+
+  next.lastMove = {
+    from: resolvedFrom,
+    to: [toCol, toRow],
+    label: move.label || ''
+  };
+  next.moveInfo = { ...move, from: resolvedFrom };
+  next.turn = opponent;
+  return next;
+}
+
+/**
+ * ============================================================================
+ * 内蔵将棋思考エンジン（合法手生成・静止探索・反復深化Alpha-Beta・Multi-PV）
+ * ============================================================================
+ */
+const PIECE_BASE_VALUES = {
+  FU: 100, KY: 330, KE: 400, GI: 540, KI: 600, KA: 850, HI: 980, OU: 15000,
+  TO: 620, NY: 590, NK: 600, NG: 600, UM: 1180, RY: 1340
+};
+
+const HAND_PIECE_VALUES = {
+  FU: 112, KY: 360, KE: 425, GI: 580, KI: 635, KA: 920, HI: 1050
+};
+
+// 駒別位置ボーナス（先手視点: row 1が相手陣一段目、row 9が自陣九段目）
+const PST_TABLES = {
+  FU: [
+    [0,  0,  0,  0,  0,  0,  0,  0,  0],
+    [0, 36, 40, 44, 48, 48, 44, 40, 36],
+    [0, 30, 34, 38, 42, 42, 38, 34, 30],
+    [0, 22, 26, 30, 34, 34, 30, 26, 22],
+    [0, 12, 16, 20, 24, 24, 20, 16, 12],
+    [0,  4,  8, 12, 14, 14, 12,  8,  4],
+    [0,  0,  2,  4,  4,  4,  4,  2,  0],
+    [0, -2,  0,  0, -2, -2,  0,  0, -2],
+    [0,  0,  0,  0,  0,  0,  0,  0,  0]
+  ],
+  GI: [
+    [0, 10, 18, 22, 24, 24, 22, 18, 10],
+    [0, 18, 28, 32, 34, 34, 32, 28, 18],
+    [0, 16, 26, 32, 34, 34, 32, 26, 16],
+    [0, 10, 20, 28, 30, 30, 28, 20, 10],
+    [0,  4, 14, 22, 24, 24, 22, 14,  4],
+    [0,  0, 10, 14, 16, 16, 14, 10,  0],
+    [0,  2,  8, 10,  6,  6, 10,  8,  2],
+    [0,  4, 12, 12,  4,  4, 12, 12,  4],
+    [0, -4,  2,  2, -4, -4,  2,  2, -4]
+  ],
+  KI: [
+    [0,  8, 14, 18, 20, 20, 18, 14,  8],
+    [0, 14, 22, 26, 28, 28, 26, 22, 14],
+    [0, 12, 20, 24, 26, 26, 24, 20, 12],
+    [0,  6, 14, 18, 20, 20, 18, 14,  6],
+    [0,  0,  8, 12, 14, 14, 12,  8,  0],
+    [0, -4,  4,  8, 10, 10,  8,  4, -4],
+    [0,  2, 10, 14, 14, 14, 14, 10,  2],
+    [0,  8, 18, 22, 20, 20, 22, 18,  8],
+    [0,  4, 14, 18, 14, 14, 18, 14,  4]
+  ],
+  KA: [
+    [0, 18, 24, 26, 26, 26, 26, 24, 18],
+    [0, 22, 30, 32, 32, 32, 32, 30, 22],
+    [0, 20, 28, 34, 34, 34, 34, 28, 20],
+    [0, 14, 22, 30, 32, 32, 30, 22, 14],
+    [0, 10, 18, 24, 28, 28, 24, 18, 10],
+    [0,  6, 14, 18, 20, 20, 18, 14,  6],
+    [0,  8, 16, 16, 14, 14, 16, 16,  8],
+    [0, 10, 14, 10,  8,  8, 10, 14, 10],
+    [0,  4,  6,  4,  2,  2,  4,  6,  4]
+  ],
+  HI: [
+    [0, 34, 38, 40, 40, 40, 40, 38, 34],
+    [0, 36, 42, 44, 44, 44, 44, 42, 36],
+    [0, 28, 34, 36, 36, 36, 36, 34, 28],
+    [0, 16, 20, 22, 22, 22, 22, 20, 16],
+    [0, 10, 14, 16, 16, 16, 16, 14, 10],
+    [0,  8, 12, 14, 14, 14, 14, 12,  8],
+    [0,  8, 12, 14, 14, 14, 14, 12,  8],
+    [0, 12, 16, 18, 16, 16, 18, 16, 12],
+    [0,  6, 10, 12, 10, 10, 12, 10,  6]
+  ],
+  OU: [
+    [0,-45,-45,-55,-55,-55,-45,-45,-45],
+    [0,-40,-40,-50,-50,-50,-40,-40,-40],
+    [0,-35,-35,-45,-45,-45,-35,-35,-35],
+    [0,-22,-22,-32,-32,-32,-22,-22,-22],
+    [0,-14,-14,-22,-22,-22,-14,-14,-14],
+    [0, -4, -4,-10,-12,-10, -4, -4, -4],
+    [0,  8, 12,  6, -4, -4,  6, 12,  8],
+    [0, 26, 34, 24,  4,  4, 24, 34, 26],
+    [0, 30, 36, 28,  6,  6, 28, 36, 30]
+  ]
+};
+
+function getPstBonus(type, owner, col, row) {
+  const base = (type === 'TO' || type === 'NY' || type === 'NK' || type === 'NG') ? 'KI'
+             : (type === 'UM') ? 'KA'
+             : (type === 'RY') ? 'HI'
+             : type;
+  const tbl = PST_TABLES[base];
+  if (!tbl) return 0;
+  const rIdx = owner === 'SENTE' ? (row - 1) : (9 - row);
+  const cIdx = owner === 'SENTE' ? (col - 1) : (9 - col);
+  return tbl[rIdx]?.[cIdx] || 0;
+}
+
+function countAttacksFromSquare(board, col, row, piece) {
+  let attacks = 0;
+  const dir = piece.owner === 'SENTE' ? -1 : 1;
+
+  const stepRay = (dc, dr) => {
+    let c = col + dc;
+    let r = row + dr;
+    while (c >= 1 && c <= 9 && r >= 1 && r <= 9) {
+      attacks++;
+      if (board[r][c] !== null) break;
+      c += dc;
+      r += dr;
+    }
+  };
+
+  switch (piece.type) {
+    case 'FU':
+      if (row + dir >= 1 && row + dir <= 9) attacks++;
+      break;
+    case 'KY':
+      stepRay(0, dir);
+      break;
+    case 'KE':
+      for (const dc of [-1, 1]) {
+        const nc = col + dc;
+        const nr = row + dir * 2;
+        if (nc >= 1 && nc <= 9 && nr >= 1 && nr <= 9) attacks++;
+      }
+      break;
+    case 'GI':
+      for (const dc of [-1, 0, 1]) {
+        const nc = col + dc;
+        const nr = row + dir;
+        if (nc >= 1 && nc <= 9 && nr >= 1 && nr <= 9) attacks++;
+      }
+      for (const dc of [-1, 1]) {
+        const nc = col + dc;
+        const nr = row - dir;
+        if (nc >= 1 && nc <= 9 && nr >= 1 && nr <= 9) attacks++;
+      }
+      break;
+    case 'KI':
+    case 'TO':
+    case 'NY':
+    case 'NK':
+    case 'NG':
+      for (const dc of [-1, 0, 1]) {
+        const nc = col + dc;
+        const nr = row + dir;
+        if (nc >= 1 && nc <= 9 && nr >= 1 && nr <= 9) attacks++;
+      }
+      for (const dc of [-1, 1]) {
+        const nc = col + dc;
+        const nr = row;
+        if (nc >= 1 && nc <= 9 && nr >= 1 && nr <= 9) attacks++;
+      }
+      if (row - dir >= 1 && row - dir <= 9) attacks++;
+      break;
+    case 'OU':
+      for (let dr = -1; dr <= 1; dr++) {
+        for (let dc = -1; dc <= 1; dc++) {
+          if (dr === 0 && dc === 0) continue;
+          const nc = col + dc;
+          const nr = row + dr;
+          if (nc >= 1 && nc <= 9 && nr >= 1 && nr <= 9) attacks++;
+        }
+      }
+      break;
+    case 'KA':
+      stepRay(-1, -1); stepRay(1, -1); stepRay(-1, 1); stepRay(1, 1);
+      break;
+    case 'HI':
+      stepRay(0, -1); stepRay(0, 1); stepRay(-1, 0); stepRay(1, 0);
+      break;
+    case 'UM':
+      stepRay(-1, -1); stepRay(1, -1); stepRay(-1, 1); stepRay(1, 1);
+      stepRay(0, -1); stepRay(0, 1); stepRay(-1, 0); stepRay(1, 0);
+      break;
+    case 'RY':
+      stepRay(0, -1); stepRay(0, 1); stepRay(-1, 0); stepRay(1, 0);
+      stepRay(-1, -1); stepRay(1, -1); stepRay(-1, 1); stepRay(1, 1);
+      break;
+  }
+  return attacks;
+}
+
+/**
+ * 指定マスに attacker 側の駒が利いているか判定（王手・タダ取り・駒の紐判定）
+ */
+function isSquareAttackedBy(board, targetCol, targetRow, attacker) {
+  const dir = attacker === 'SENTE' ? -1 : 1;
+  const revDir = -dir;
+
+  const fuRow = targetRow + revDir;
+  if (fuRow >= 1 && fuRow <= 9) {
+    const p = board[fuRow][targetCol];
+    if (p && p.owner === attacker && p.type === 'FU') return true;
+  }
+
+  const keRow = targetRow + revDir * 2;
+  if (keRow >= 1 && keRow <= 9) {
+    for (const dc of [-1, 1]) {
+      const kc = targetCol + dc;
+      if (kc >= 1 && kc <= 9) {
+        const p = board[keRow][kc];
+        if (p && p.owner === attacker && p.type === 'KE') return true;
+      }
+    }
+  }
+
+  for (let dr = -1; dr <= 1; dr++) {
+    for (let dc = -1; dc <= 1; dc++) {
+      if (dr === 0 && dc === 0) continue;
+      const nc = targetCol + dc;
+      const nr = targetRow + dr;
+      if (nc < 1 || nc > 9 || nr < 1 || nr > 9) continue;
+      const p = board[nr][nc];
+      if (!p || p.owner !== attacker) continue;
+
+      if (p.type === 'OU' || p.type === 'UM' || p.type === 'RY') return true;
+      const moveDr = -dr;
+      if (['KI', 'TO', 'NY', 'NK', 'NG'].includes(p.type)) {
+        if (moveDr === dir || (moveDr === 0 && Math.abs(dc) === 1) || (moveDr === -dir && dc === 0)) return true;
+      } else if (p.type === 'GI') {
+        if (moveDr === dir || (moveDr === -dir && Math.abs(dc) === 1)) return true;
+      }
+    }
+  }
+
+  for (const [dc, dr] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
+    let c = targetCol + dc;
+    let r = targetRow + dr;
+    while (c >= 1 && c <= 9 && r >= 1 && r <= 9) {
+      const p = board[r][c];
+      if (p) {
+        if (p.owner === attacker) {
+          if (p.type === 'HI' || p.type === 'RY') return true;
+          if (p.type === 'KY' && dc === 0 && dr === revDir) return true;
+        }
+        break;
+      }
+      c += dc;
+      r += dr;
+    }
+  }
+
+  for (const [dc, dr] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+    let c = targetCol + dc;
+    let r = targetRow + dr;
+    while (c >= 1 && c <= 9 && r >= 1 && r <= 9) {
+      const p = board[r][c];
+      if (p) {
+        if (p.owner === attacker && (p.type === 'KA' || p.type === 'UM')) return true;
+        break;
+      }
+      c += dc;
+      r += dr;
+    }
+  }
+
+  return false;
+}
+
+function isKingInCheck(board, owner) {
+  const opponent = owner === 'SENTE' ? 'GOTE' : 'SENTE';
+  for (let r = 1; r <= 9; r++) {
+    for (let c = 1; c <= 9; c++) {
+      const p = board[r][c];
+      if (p && p.owner === owner && p.type === 'OU') {
+        return isSquareAttackedBy(board, c, r, opponent);
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * 合法手生成（王手放置・二歩・行き所のない駒・打ち歩詰め除外）
+ */
+function generateLegalMoves(state, owner = state.turn, capturesOnly = false) {
+  const pseudoMoves = [];
+  const dir = owner === 'SENTE' ? -1 : 1;
+  const opponent = owner === 'SENTE' ? 'GOTE' : 'SENTE';
+  const prefix = owner === 'SENTE' ? '▲' : '△';
+
+  const addBoardMove = (fc, fr, tc, tr, pieceType) => {
+    const target = state.board[tr][tc];
+    if (target && target.owner === owner) return;
+    const canPromo = canPromoteMove(pieceType, owner, fr, tr);
+    const mustPromo = mustPromoteMove(pieceType, owner, tr);
+    if (capturesOnly && !target && !canPromo) return;
+
+    const baseLabel = `${prefix}${NUM_TO_ZENKAKU[tc]}${NUM_TO_KANJI_ROW[tr]}${PIECE_NAMES[pieceType]}`;
+    if (canPromo) {
+      pseudoMoves.push({
+        owner,
+        from: [fc, fr],
+        to: [tc, tr],
+        piece: pieceType,
+        promote: true,
+        isDrop: false,
+        captured: target ? target.type : null,
+        label: `${baseLabel}成`
+      });
+    }
+    if (!mustPromo) {
+      pseudoMoves.push({
+        owner,
+        from: [fc, fr],
+        to: [tc, tr],
+        piece: pieceType,
+        promote: false,
+        isDrop: false,
+        captured: target ? target.type : null,
+        label: canPromo ? `${baseLabel}不成` : baseLabel
+      });
+    }
+  };
+
+  for (let r = 1; r <= 9; r++) {
+    for (let c = 1; c <= 9; c++) {
+      const p = state.board[r][c];
+      if (!p || p.owner !== owner) continue;
+
+      const stepSlide = (dc, dr) => {
+        let nc = c + dc;
+        let nr = r + dr;
+        while (nc >= 1 && nc <= 9 && nr >= 1 && nr <= 9) {
+          const occ = state.board[nr][nc];
+          if (!occ) {
+            addBoardMove(c, r, nc, nr, p.type);
+          } else {
+            if (occ.owner !== owner) addBoardMove(c, r, nc, nr, p.type);
+            break;
+          }
+          nc += dc;
+          nr += dr;
+        }
+      };
+
+      switch (p.type) {
+        case 'FU':
+          if (r + dir >= 1 && r + dir <= 9) addBoardMove(c, r, c, r + dir, 'FU');
+          break;
+        case 'KY':
+          stepSlide(0, dir);
+          break;
+        case 'KE':
+          for (const dc of [-1, 1]) {
+            const nc = c + dc, nr = r + dir * 2;
+            if (nc >= 1 && nc <= 9 && nr >= 1 && nr <= 9) addBoardMove(c, r, nc, nr, 'KE');
+          }
+          break;
+        case 'GI':
+          for (const [dc, dr] of [[-1, dir], [0, dir], [1, dir], [-1, -dir], [1, -dir]]) {
+            const nc = c + dc, nr = r + dr;
+            if (nc >= 1 && nc <= 9 && nr >= 1 && nr <= 9) addBoardMove(c, r, nc, nr, 'GI');
+          }
+          break;
+        case 'KI':
+        case 'TO':
+        case 'NY':
+        case 'NK':
+        case 'NG':
+          for (const [dc, dr] of [[-1, dir], [0, dir], [1, dir], [-1, 0], [1, 0], [0, -dir]]) {
+            const nc = c + dc, nr = r + dr;
+            if (nc >= 1 && nc <= 9 && nr >= 1 && nr <= 9) addBoardMove(c, r, nc, nr, p.type);
+          }
+          break;
+        case 'OU':
+          for (let dr = -1; dr <= 1; dr++) {
+            for (let dc = -1; dc <= 1; dc++) {
+              if (dr === 0 && dc === 0) continue;
+              const nc = c + dc, nr = r + dr;
+              if (nc >= 1 && nc <= 9 && nr >= 1 && nr <= 9) addBoardMove(c, r, nc, nr, 'OU');
+            }
+          }
+          break;
+        case 'KA':
+          stepSlide(-1, -1); stepSlide(1, -1); stepSlide(-1, 1); stepSlide(1, 1);
+          break;
+        case 'HI':
+          stepSlide(0, -1); stepSlide(0, 1); stepSlide(-1, 0); stepSlide(1, 0);
+          break;
+        case 'UM':
+          stepSlide(-1, -1); stepSlide(1, -1); stepSlide(-1, 1); stepSlide(1, 1);
+          for (const [dc, dr] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
+            const nc = c + dc, nr = r + dr;
+            if (nc >= 1 && nc <= 9 && nr >= 1 && nr <= 9) addBoardMove(c, r, nc, nr, 'UM');
+          }
+          break;
+        case 'RY':
+          stepSlide(0, -1); stepSlide(0, 1); stepSlide(-1, 0); stepSlide(1, 0);
+          for (const [dc, dr] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+            const nc = c + dc, nr = r + dr;
+            if (nc >= 1 && nc <= 9 && nr >= 1 && nr <= 9) addBoardMove(c, r, nc, nr, 'RY');
+          }
+          break;
+      }
+    }
+  }
+
+  if (!capturesOnly) {
+    const pawnFiles = new Set();
+    for (let r = 1; r <= 9; r++) {
+      for (let c = 1; c <= 9; c++) {
+        const p = state.board[r][c];
+        if (p && p.owner === owner && p.type === 'FU') pawnFiles.add(c);
+      }
+    }
+
+    for (const pieceType of HAND_ORDER) {
+      if ((state.hands[owner][pieceType] || 0) <= 0) continue;
+      for (let r = 1; r <= 9; r++) {
+        if ((pieceType === 'FU' || pieceType === 'KY') && ((owner === 'SENTE' && r === 1) || (owner === 'GOTE' && r === 9))) continue;
+        if (pieceType === 'KE' && ((owner === 'SENTE' && r <= 2) || (owner === 'GOTE' && r >= 8))) continue;
+        for (let c = 1; c <= 9; c++) {
+          if (state.board[r][c] !== null) continue;
+          if (pieceType === 'FU' && pawnFiles.has(c)) continue;
+          pseudoMoves.push({
+            owner,
+            from: null,
+            to: [c, r],
+            piece: pieceType,
+            promote: false,
+            isDrop: true,
+            captured: null,
+            label: `${prefix}${NUM_TO_ZENKAKU[c]}${NUM_TO_KANJI_ROW[r]}${PIECE_NAMES[pieceType]}打`
+          });
+        }
+      }
+    }
+  }
+
+  const legal = [];
+  for (const mv of pseudoMoves) {
+    const nextSt = applyMoveStrict(state, mv);
+    if (isKingInCheck(nextSt.board, owner)) continue;
+
+    if (mv.isDrop && mv.piece === 'FU') {
+      const frontRow = mv.to[1] + dir;
+      if (frontRow >= 1 && frontRow <= 9) {
+        const frontPiece = nextSt.board[frontRow][mv.to[0]];
+        if (frontPiece && frontPiece.owner === opponent && frontPiece.type === 'OU') {
+          const replies = generateLegalMoves(nextSt, opponent, false);
+          if (replies.length === 0) continue;
+        }
+      }
+    }
+    legal.push(mv);
+  }
+
+  return legal;
+}
+
+/**
+ * 静的評価関数（駒割 + 駒台 + 駒位置PST + 玉の囲い・逃げ道 + 浮き駒ペナルティ）
+ */
+function evaluateStatic(state) {
+  let score = 0;
+  let senteKing = null;
+  let goteKing = null;
+
+  for (let r = 1; r <= 9; r++) {
+    for (let c = 1; c <= 9; c++) {
+      const p = state.board[r][c];
+      if (!p) continue;
+
+      if (p.type === 'OU') {
+        if (p.owner === 'SENTE') senteKing = { col: c, row: r };
+        else goteKing = { col: c, row: r };
+        score += p.owner === 'SENTE' ? getPstBonus('OU', 'SENTE', c, r) : -getPstBonus('OU', 'GOTE', c, r);
+        continue;
+      }
+
+      const enemy = p.owner === 'SENTE' ? 'GOTE' : 'SENTE';
+      let val = (PIECE_BASE_VALUES[p.type] || 0) + getPstBonus(p.type, p.owner, c, r);
+      const atkCount = countAttacksFromSquare(state.board, c, r, p);
+
+      if (['HI', 'KA', 'RY', 'UM'].includes(p.type)) {
+        val += atkCount * 11;
+      } else {
+        val += atkCount * 6;
+      }
+
+      // 紐がついていない駒が敵に狙われている場合の軽いペナルティ
+      const attacked = isSquareAttackedBy(state.board, c, r, enemy);
+      if (attacked) {
+        const defended = isSquareAttackedBy(state.board, c, r, p.owner);
+        if (!defended) {
+          val -= Math.round((PIECE_BASE_VALUES[p.type] || 100) * 0.28);
+        }
+      }
+
+      score += p.owner === 'SENTE' ? val : -val;
+    }
+  }
+
+  for (const type of HAND_ORDER) {
+    score += (state.hands.SENTE[type] || 0) * (HAND_PIECE_VALUES[type] || 0);
+    score -= (state.hands.GOTE[type] || 0) * (HAND_PIECE_VALUES[type] || 0);
+  }
+
+  const evalKingSafety = (king, owner) => {
+    if (!king) return 0;
+    let safety = 0;
+    const enemy = owner === 'SENTE' ? 'GOTE' : 'SENTE';
+
+    for (let dr = -2; dr <= 2; dr++) {
+      for (let dc = -2; dc <= 2; dc++) {
+        if (dr === 0 && dc === 0) continue;
+        const nc = king.col + dc;
+        const nr = king.row + dr;
+        if (nc < 1 || nc > 9 || nr < 1 || nr > 9) continue;
+        const p = state.board[nr][nc];
+        if (!p) continue;
+        const dist = Math.max(Math.abs(dc), Math.abs(dr));
+
+        if (p.owner === owner) {
+          if (['KI', 'GI', 'NG', 'TO'].includes(p.type)) {
+            safety += dist === 1 ? 68 : 24;
+          }
+        } else if (p.owner === enemy) {
+          if (['RY', 'UM'].includes(p.type)) {
+            safety -= dist === 1 ? 215 : 105;
+          } else if (['HI', 'KA', 'KI', 'GI', 'TO', 'NG', 'NK', 'NY'].includes(p.type)) {
+            safety -= dist === 1 ? 120 : 50;
+          } else if (['KE', 'FU'].includes(p.type) && dist === 1) {
+            safety -= 55;
+          }
+        }
+      }
+    }
+
+    let escapeSquares = 0;
+    for (let dr = -1; dr <= 1; dr++) {
+      for (let dc = -1; dc <= 1; dc++) {
+        if (dr === 0 && dc === 0) continue;
+        const nc = king.col + dc;
+        const nr = king.row + dr;
+        if (nc < 1 || nc > 9 || nr < 1 || nr > 9) continue;
+        const occ = state.board[nr][nc];
+        if ((!occ || occ.owner !== owner) && !isSquareAttackedBy(state.board, nc, nr, enemy)) {
+          escapeSquares++;
+        }
+      }
+    }
+    safety += escapeSquares * 18;
+    return safety;
+  };
+
+  score += evalKingSafety(senteKing, 'SENTE');
+  score -= evalKingSafety(goteKing, 'GOTE');
+
+  return Math.max(-3500, Math.min(3500, Math.round(score)));
+}
+
+function scoreMoveOrder(move, killerLabel = null) {
+  let s = 0;
+  if (killerLabel && move.label === killerLabel) s += 500;
+  if (move.captured) {
+    s += (PIECE_BASE_VALUES[move.captured] || 100) * 10 - (PIECE_BASE_VALUES[move.piece] || 100);
+  }
+  if (move.promote) s += 360;
+  if (move.isDrop) s += 35;
+  return s;
+}
+
+/**
+ * 静止探索（駒の取り合い・成りの応酬が落ち着くまで読み切る）
+ */
+function quiescenceSearch(state, alpha, beta, qDepth, deadline) {
+  const standPat = state.turn === 'SENTE' ? evaluateStatic(state) : -evaluateStatic(state);
+  if (standPat >= beta) return beta;
+  if (standPat > alpha) alpha = standPat;
+  if (qDepth <= 0 || performance.now() > deadline) return alpha;
+
+  const capMoves = generateLegalMoves(state, state.turn, true);
+  capMoves.sort((a, b) => scoreMoveOrder(b) - scoreMoveOrder(a));
+
+  for (const mv of capMoves) {
+    const nextSt = applyMoveStrict(state, mv);
+    const score = -quiescenceSearch(nextSt, -beta, -alpha, qDepth - 1, deadline);
+    if (score >= beta) return beta;
+    if (score > alpha) alpha = score;
+  }
+  return alpha;
+}
+
+/**
+ * Alpha-Beta 探索（読み筋 PV 付き）
+ */
+function alphaBetaWithPV(state, depth, alpha, beta, deadline, killerTable = {}) {
+  if (depth <= 0 || performance.now() > deadline) {
+    return {
+      score: quiescenceSearch(state, alpha, beta, 3, deadline),
+      pv: []
+    };
+  }
+
+  const moves = generateLegalMoves(state, state.turn, false);
+  if (moves.length === 0) {
+    return { score: -3200 - depth * 50, pv: [] };
+  }
+
+  const killer = killerTable[depth] || null;
+  moves.sort((a, b) => scoreMoveOrder(b, killer) - scoreMoveOrder(a, killer));
+
+  let bestScore = -Infinity;
+  let bestPV = [];
+
+  for (const mv of moves) {
+    const nextSt = applyMoveStrict(state, mv);
+    const child = alphaBetaWithPV(nextSt, depth - 1, -beta, -alpha, deadline, killerTable);
+    const sc = -child.score;
+
+    if (sc > bestScore) {
+      bestScore = sc;
+      bestPV = [mv, ...child.pv];
+    }
+    if (sc > alpha) {
+      alpha = sc;
+    }
+    if (alpha >= beta) {
+      if (!mv.captured) killerTable[depth] = mv.label;
+      break;
+    }
+  }
+
+  return { score: bestScore, pv: bestPV };
+}
+
+/**
+ * Multi-PV 候補手探索（反復深化で制限時間内に上位3手＋最大5手先の読み筋を返す）
+ */
+function searchMultiPV(state, maxDepth = 3, topK = 3, budgetMs = 150) {
+  const start = performance.now();
+  const deadline = start + budgetMs;
+  const rootMoves = generateLegalMoves(state, state.turn, false);
+  if (rootMoves.length === 0) return [];
+
+  rootMoves.sort((a, b) => scoreMoveOrder(b) - scoreMoveOrder(a));
+  let bestResults = [];
+  let completedDepth = 1;
+  const killerTable = {};
+
+  for (let d = 1; d <= maxDepth; d++) {
+    if (d > 1 && performance.now() > deadline) break;
+    const currentDepthResults = [];
+    let aborted = false;
+
+    for (const mv of rootMoves) {
+      if (d > 1 && performance.now() > deadline) {
+        aborted = true;
+        break;
+      }
+      const nextSt = applyMoveStrict(state, mv);
+      const child = alphaBetaWithPV(nextSt, d - 1, -4000, 4000, deadline, killerTable);
+      const moverSc = -child.score;
+      const senteSc = state.turn === 'SENTE' ? moverSc : -moverSc;
+      currentDepthResults.push({
+        move: mv,
+        score: Math.max(-3500, Math.min(3500, Math.round(senteSc))),
+        pv: [mv, ...child.pv].slice(0, 5),
+        depth: d
+      });
+    }
+
+    if (!aborted || currentDepthResults.length >= Math.min(rootMoves.length, topK)) {
+      currentDepthResults.sort((a, b) => state.turn === 'SENTE' ? (b.score - a.score) : (a.score - b.score));
+      bestResults = currentDepthResults.slice(0, topK);
+      completedDepth = d;
+      // 次イテレーションのオーダリング改善（最善候補を先頭へ）
+      const topLabels = new Set(bestResults.map(r => r.move.label));
+      rootMoves.sort((a, b) => (topLabels.has(b.label) ? 1 : 0) - (topLabels.has(a.label) ? 1 : 0));
+    }
+  }
+
+  bestResults.forEach(r => { r.completedDepth = completedDepth; });
+  return bestResults;
+}
+
+/**
+ * 単一手の同一深度評価値（searchMultiPV と同じ方法・パラメータ：反復深化3手/180ms）
+ * 先手の視点に統一したスコアを返す。時間切れで未完了なら null。
+ */
+function scoreRootMove(state, move, maxDepth = 3, budgetMs = 180) {
+  const start = performance.now();
+  const deadline = start + budgetMs;
+  const killerTable = {};
+  let score = null;
+
+  for (let d = 1; d <= maxDepth; d++) {
+    if (d > 1 && performance.now() > deadline) break;
+    const nextSt = applyMoveStrict(state, move);
+    const child = alphaBetaWithPV(nextSt, d - 1, -4000, 4000, deadline, killerTable);
+    const moverSc = -child.score;
+    score = state.turn === 'SENTE' ? moverSc : -moverSc;
+  }
+
+  if (score === null) return null;
+  return Math.max(-3500, Math.min(3500, Math.round(score)));
+}
+
+/**
+ * 棋譜全体の評価値計算用（1手先読み＋静止探索で高速かつ戦術的な駒損を検出）
+ */
+function evaluateBoard(state) {
+  const sign = state.turn === 'SENTE' ? 1 : -1;
+  const q = quiescenceSearch(state, -4000, 4000, 2, performance.now() + 6);
+  return Math.max(-3500, Math.min(3500, Math.round(q * sign)));
+}
+
+/**
+ * 急変ポイントの抽出と要因解説生成
+ */
+function detectTurningPoints(moves, states, evals) {
+  const list = [];
+
+  for (let i = 1; i < moves.length; i++) {
+    const prevEv = evals[i - 1];
+    const currEv = evals[i];
+    const delta = currEv - prevEv;
+    const absDelta = Math.abs(delta);
+    const move = moves[i];
+    const mover = move.num % 2 === 1 ? 'SENTE' : 'GOTE';
+    const moverGain = mover === 'SENTE' ? delta : -delta;
+
+    if (absDelta >= 220) {
+      const reasons = [];
+      const prevState = states[i - 1];
+      const [toC, toR] = move.to;
+      const target = prevState.board[toR][toC];
+
+      if (target && target.owner !== mover) {
+        reasons.push(`「${PIECE_NAMES[target.type]}」を捕獲して駒得`);
+      }
+      if (move.promote) {
+        const promoPiece = PROMOTE_MAP[move.piece] || move.piece;
+        reasons.push(`敵陣に成り込み「${PIECE_NAMES[promoPiece]}」を作成`);
+      }
+      if (move.isDrop) {
+        reasons.push(`持ち駒「${PIECE_NAMES[move.piece]}」を打ち込み`);
+      }
+      if (moverGain <= -400) {
+        reasons.push(`駒損または自玉周辺の守り弱体化により形勢が大きく悪化`);
+      } else if (moverGain <= -220) {
+        reasons.push(`相手の駒の働きや陣形整備を許し形勢が傾く`);
+      } else if (reasons.length === 0) {
+        reasons.push(moverGain >= 0 ? '攻防の急所を捉えて形勢をリード' : '形勢のバランスが大きく変化');
+      }
+
+      let tag = '形勢急変';
+      let tagClass = 'bg-amber-100 text-amber-900 border-amber-300';
+      if (moverGain <= -450) {
+        tag = '大悪手・形勢悪化';
+        tagClass = 'bg-rose-100 text-rose-800 border-rose-300';
+      } else if (moverGain <= -220) {
+        tag = '疑問手・形勢低下';
+        tagClass = 'bg-orange-100 text-orange-800 border-orange-300';
+      } else if (moverGain >= 300) {
+        tag = '好手・リード拡大';
+        tagClass = 'bg-emerald-100 text-emerald-800 border-emerald-300';
+      }
+
+      list.push({
+        moveIndex: i + 1,
+        moveLabel: move.label,
+        prevEval: prevEv,
+        currEval: currEv,
+        delta,
+        absDelta,
+        tag,
+        tagClass,
+        reason: reasons.join('／')
+      });
+    }
+  }
+
+  return list
+    .sort((a, b) => b.absDelta - a.absDelta)
+    .slice(0, 12)
+    .sort((a, b) => a.moveIndex - b.moveIndex);
+}
+
+/**
+ * KIF形式パーサー（全角/半角数字・漢数字・全角スペース正規化、奇数＝先手／偶数＝後手、「同〜」は直前の移動先を参照）
+ */
+function parseKifText(kifText) {
+  const normalizedAll = normalizeKifText(kifText);
+  const lines = normalizedAll.split(/\r?\n/);
+  const meta = {
+    date: '',
+    handicap: '平手',
+    sente: '先手',
+    gote: '後手',
+    timeLimit: '',
+    result: ''
+  };
+
+  const moves = [];
+  const states = [createInitialState()];
+  const evals = [evaluateBoard(states[0])];
+  let lastToCoord = null;
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#') || line.startsWith('*')) continue;
+
+    if (line.startsWith('開始日時：')) { meta.date = line.replace('開始日時：', '').trim(); continue; }
+    if (line.startsWith('手合割：')) { meta.handicap = line.replace('手合割：', '').trim(); continue; }
+    if (line.startsWith('先手：')) { meta.sente = line.replace('先手：', '').trim(); continue; }
+    if (line.startsWith('後手：')) { meta.gote = line.replace('後手：', '').trim(); continue; }
+    if (line.startsWith('持ち時間：')) { meta.timeLimit = line.replace('持ち時間：', '').trim(); continue; }
+    if (line.startsWith('まで')) { meta.result = line; continue; }
+
+    // 指し手行マッチ: "   1 26歩(27) ( 0:01/00:00:01)" または "  55 同 歩(15)" または "  35 45歩打 "
+    // 正規表現を修正: [^\s(]+ を [^\(\r\n]+ に変えることで、トークン内のスペースを保持する
+    const m = line.match(/^(\d+)\s+([▲△])?\s*([^\(\r\n]+)(?:\((\d+)\))?(?:\s*\(([^)]+)\))?/);
+    if (!m) continue;
+
+    const num = parseInt(m[1], 10);
+    const symbolMark = m[2] || '';
+    const moveToken = m[3].trim();
+    const fromDigits = m[4] || null;
+    const timeStr = m[5] ? m[5].trim() : '';
+
+    if (['投了', '中断', '千日手', '持将棋', '切れ負け', '反則勝ち', '反則負け', '詰み'].includes(moveToken)) {
+      if (!meta.result) meta.result = `${num - 1}手まで（${moveToken}）`;
+      break;
+    }
+
+    let toCol = null;
+    let toRow = null;
+    let bodyStr = '';
+
+    if (moveToken.startsWith('同')) {
+      if (!lastToCoord) continue;
+      [toCol, toRow] = lastToCoord;
+      // 「同　金」→「金」のように、同を除去してトリムする
+      bodyStr = moveToken.replace(/^同/, '').trim();
+    } else {
+      toCol = parseCol(moveToken[0]);
+      toRow = parseRow(moveToken[1]);
+      bodyStr = moveToken.slice(2).trim();
+    }
+
+    if (!toCol || !toRow) continue;
+
+    const isDrop = bodyStr.includes('打');
+    const isPromote = !isDrop && bodyStr.includes('成') && !bodyStr.startsWith('成');
+
+    let pieceKeyStr = bodyStr.replace(/打|成|不成/g, '').trim();
+    if (bodyStr.startsWith('成香')) pieceKeyStr = '成香';
+    else if (bodyStr.startsWith('成桂')) pieceKeyStr = '成桂';
+    else if (bodyStr.startsWith('成銀')) pieceKeyStr = '成銀';
+
+    const pieceType = KANJI_TO_PIECE[pieceKeyStr] || 'FU';
+
+    let fromCoord = null;
+    if (!isDrop && fromDigits) {
+      const fc = parseCol(fromDigits[0]);
+      const fr = parseRow(fromDigits[1]);
+      if (fc && fr) {
+        fromCoord = [fc, fr];
+      }
+    }
+
+    // 手番は手数の奇偶（奇数＝先手、偶数＝後手）を厳密に優先
+    const turnOwner = num % 2 === 1 ? 'SENTE' : 'GOTE';
+    const prefix = symbolMark || (turnOwner === 'SENTE' ? '▲' : '△');
+    const displayCoord = moveToken.startsWith('同')
+      ? `同${NUM_TO_ZENKAKU[toCol]}${NUM_TO_KANJI_ROW[toRow]}`
+      : `${NUM_TO_ZENKAKU[toCol]}${NUM_TO_KANJI_ROW[toRow]}`;
+    const label = `${prefix}${displayCoord}${bodyStr}`;
+
+    const moveObj = {
+      num,
+      owner: turnOwner,
+      from: fromCoord,
+      to: [toCol, toRow],
+      piece: pieceType,
+      promote: isPromote,
+      isDrop,
+      label,
+      time: timeStr
+    };
+
+    const prevState = states[states.length - 1];
+    prevState.turn = turnOwner;
+    const nextState = applyMoveStrict(prevState, moveObj);
+    moves.push(moveObj);
+    states.push(nextState);
+    evals.push(evaluateBoard(nextState));
+    lastToCoord = [toCol, toRow];
+  }
+
+  const turningPoints = detectTurningPoints(moves, states, evals);
+  return { meta, moves, states, evals, turningPoints };
+}
+
+/**
+ * アプリケーション状態
+ */
+const app = {
+  kifData: null,
+  rawKifText: '',
+  hasLoadedKif: false,
+  currentMoveIndex: 0,
+  flipped: false,
+  autoPlayTimer: null,
+  mode: 'MAIN', // 'MAIN' | 'FREE_VAR'
+  varBaseIndex: 0,
+  varTitle: '',
+  varMoves: [],
+  varStates: [],
+  varEvals: [],
+  varStepIndex: 0,
+  selection: null,
+  pendingMove: null,
+  openingOnly: false,
+  drill: {
+    active: false,
+    answered: false,
+    tpMoveIndex: 0,
+    prevMoveIndex: 0,
+    actualMove: null,
+    actualEval: 0,
+    userMove: null,
+    userEval: 0,
+    bestCandidates: []
+  },
+  batchGames: [] // [{ fileName, rawText, parsed }]
+};
+
+window.app = app; // external modules (app/drills.js) read this defensively
+
+let toastTimer = null;
+function showToast(msg) {
+  const box = document.getElementById('toastBox');
+  box.textContent = msg;
+  box.classList.remove('opacity-0');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    box.classList.add('opacity-0');
+  }, 2400);
+}
+
+function getActiveState() {
+  return app.mode === 'MAIN'
+    ? app.kifData.states[app.currentMoveIndex]
+    : app.varStates[app.varStepIndex];
+}
+
+function getActiveEval() {
+  return app.mode === 'MAIN'
+    ? (app.kifData.evals[app.currentMoveIndex] || 0)
+    : (app.varEvals[app.varStepIndex] || 0);
+}
+
+function canPromoteMove(piece, owner, fromRow, toRow) {
+  if (!PROMOTE_MAP[piece]) return false;
+  if (owner === 'SENTE') return fromRow <= 3 || toRow <= 3;
+  return fromRow >= 7 || toRow >= 7;
+}
+
+function mustPromoteMove(piece, owner, toRow) {
+  if (owner === 'SENTE') {
+    if ((piece === 'FU' || piece === 'KY') && toRow === 1) return true;
+    if (piece === 'KE' && toRow <= 2) return true;
+  } else {
+    if ((piece === 'FU' || piece === 'KY') && toRow === 9) return true;
+    if (piece === 'KE' && toRow >= 8) return true;
+  }
+  return false;
+}
+
+function stopAutoPlay() {
+  if (app.autoPlayTimer) {
+    clearInterval(app.autoPlayTimer);
+    app.autoPlayTimer = null;
+    document.getElementById('btnAutoPlay').textContent = '▶ 自動';
+  }
+}
+
+function commitFreeMove(moveObj) {
+  stopAutoPlay();
+  if (app.drill.active && !app.drill.answered) {
+    evaluateDrillAnswer(moveObj);
+    return;
+  }
+  if (app.mode === 'MAIN') {
+    app.mode = 'FREE_VAR';
+    app.varBaseIndex = app.currentMoveIndex;
+    app.varTitle = app.hasLoadedKif
+      ? `本譜 ${app.currentMoveIndex}手目から自由検討中`
+      : `初期局面から自由検討中`;
+    app.varMoves = [];
+    const baseState = cloneState(app.kifData.states[app.currentMoveIndex]);
+    app.varStates = [baseState];
+    app.varEvals = [evaluateBoard(baseState)];
+    app.varStepIndex = 0;
+  } else {
+    app.varMoves = app.varMoves.slice(0, app.varStepIndex);
+    app.varStates = app.varStates.slice(0, app.varStepIndex + 1);
+    app.varEvals = app.varEvals.slice(0, app.varStepIndex + 1);
+  }
+
+  const curState = app.varStates[app.varStepIndex];
+  const nextState = applyMoveStrict(curState, { ...moveObj, owner: curState.turn });
+  app.varMoves.push(moveObj);
+  app.varStates.push(nextState);
+  app.varEvals.push(evaluateBoard(nextState));
+  app.varStepIndex++;
+  app.selection = null;
+  renderAll();
+}
+
+function handleCellClick(col, row) {
+  stopAutoPlay();
+  const state = getActiveState();
+  const clicked = state.board[row][col];
+
+  if (app.selection) {
+    if (app.selection.type === 'BOARD' && app.selection.col === col && app.selection.row === row) {
+      app.selection = null;
+      renderBoard();
+      return;
+    }
+
+    if (clicked && clicked.owner === state.turn) {
+      app.selection = { type: 'BOARD', col, row };
+      renderBoard();
+      return;
+    }
+
+    if (app.selection.type === 'HAND') {
+      if (clicked !== null) {
+        showToast('すでに駒があるマスには打てません');
+        return;
+      }
+      if (app.selection.piece === 'FU') {
+        for (let r = 1; r <= 9; r++) {
+          const p = state.board[r][col];
+          if (p && p.owner === state.turn && p.type === 'FU') {
+            showToast('二歩になるためその筋には歩を打てません');
+            return;
+          }
+        }
+      }
+      const prefix = state.turn === 'SENTE' ? '▲' : '△';
+      const label = `${prefix}${NUM_TO_ZENKAKU[col]}${NUM_TO_KANJI_ROW[row]}${PIECE_NAMES[app.selection.piece]}打`;
+      commitFreeMove({
+        from: null,
+        to: [col, row],
+        piece: app.selection.piece,
+        promote: false,
+        isDrop: true,
+        label
+      });
+      return;
+    }
+
+    if (app.selection.type === 'BOARD') {
+      const fromCol = app.selection.col;
+      const fromRow = app.selection.row;
+      const moving = state.board[fromRow][fromCol];
+      if (!moving) {
+        app.selection = null;
+        renderBoard();
+        return;
+      }
+
+      const prefix = moving.owner === 'SENTE' ? '▲' : '△';
+      const baseLabel = `${prefix}${NUM_TO_ZENKAKU[col]}${NUM_TO_KANJI_ROW[row]}${PIECE_NAMES[moving.type]}`;
+
+      if (mustPromoteMove(moving.type, moving.owner, row)) {
+        commitFreeMove({
+          from: [fromCol, fromRow],
+          to: [col, row],
+          piece: moving.type,
+          promote: true,
+          isDrop: false,
+          label: `${baseLabel}成`
+        });
+        return;
+      }
+
+      if (canPromoteMove(moving.type, moving.owner, fromRow, row)) {
+        app.pendingMove = {
+          from: [fromCol, fromRow],
+          to: [col, row],
+          piece: moving.type,
+          baseLabel
+        };
+        document.getElementById('promoteModal').classList.remove('hidden');
+        return;
+      }
+
+      commitFreeMove({
+        from: [fromCol, fromRow],
+        to: [col, row],
+        piece: moving.type,
+        promote: false,
+        isDrop: false,
+        label: baseLabel
+      });
+      return;
+    }
+  }
+
+  if (clicked) {
+    if (clicked.owner !== state.turn) {
+      showToast(`現在は${state.turn === 'SENTE' ? '先手（▲）' : '後手（△）'}の手番です`);
+      return;
+    }
+    app.selection = { type: 'BOARD', col, row };
+    renderBoard();
+  }
+}
+
+function handleHandClick(owner, piece) {
+  stopAutoPlay();
+  const state = getActiveState();
+  if (owner !== state.turn) {
+    showToast(`現在は${state.turn === 'SENTE' ? '先手（▲）' : '後手（△）'}の手番です`);
+    return;
+  }
+  if (app.selection && app.selection.type === 'HAND' && app.selection.owner === owner && app.selection.piece === piece) {
+    app.selection = null;
+  } else {
+    app.selection = { type: 'HAND', owner, piece };
+  }
+  renderBoard();
+}
+
+/**
+ * 将棋盤と駒台の描画
+ * - flipped = false: rows 1..9 (上→下), cols 9..1 (左→右). 上側（visualRow 0..4）は下向き、下側（visualRow 5..8）は上向き
+ * - flipped = true:  rows 9..1 (上→下), cols 1..9 (左→右). 盤面180度反転した視覚に合わせ、上側は下向き、下側は上向き
+ */
+function renderBoard() {
+  const state = getActiveState();
+  const gridEl = document.getElementById('boardGrid');
+  gridEl.innerHTML = '';
+
+  const isPromoted = (t) => ['TO', 'NY', 'NK', 'NG', 'UM', 'RY'].includes(t);
+
+  const cols = app.flipped ? [1, 2, 3, 4, 5, 6, 7, 8, 9] : [9, 8, 7, 6, 5, 4, 3, 2, 1];
+  const rows = app.flipped ? [9, 8, 7, 6, 5, 4, 3, 2, 1] : [1, 2, 3, 4, 5, 6, 7, 8, 9];
+
+  document.getElementById('colLabels').innerHTML = cols.map(c => `<div>${NUM_TO_ZENKAKU[c]}</div>`).join('');
+  document.getElementById('rowLabels').innerHTML = rows.map(r => `<div>${NUM_TO_KANJI_ROW[r]}</div>`).join('');
+
+  rows.forEach((r, visualRowIdx) => {
+    cols.forEach((c) => {
+      const cell = document.createElement('div');
+      cell.className = 'shogi-cell flex items-center justify-center';
+
+      if (state.lastMove) {
+        if (state.lastMove.to && state.lastMove.to[0] === c && state.lastMove.to[1] === r) {
+          cell.classList.add('last-to');
+        } else if (state.lastMove.from && state.lastMove.from[0] === c && state.lastMove.from[1] === r) {
+          cell.classList.add('last-from');
+        }
+      }
+
+      if (app.selection && app.selection.type === 'BOARD' && app.selection.col === c && app.selection.row === r) {
+        cell.classList.add('selected');
+      }
+
+      const p = state.board[r][c];
+      if (p) {
+        const pieceEl = document.createElement('div');
+        const promoCls = isPromoted(p.type) ? 'promoted' : 'unpromoted';
+
+        // 視覚的な上下位置に基づく駒の向き：
+        // 通常時（flipped=false）：先手駒は上向き、後手駒は下向き
+        // 反転時（flipped=true）：盤面180度反転に合わせ、先手駒は下向き、後手駒は上向き
+        const facesDown = app.flipped ? (p.owner === 'SENTE') : (p.owner === 'GOTE');
+        const orientCls = facesDown ? 'face-down' : 'face-up';
+
+        pieceEl.className = `shogi-piece font-shogi font-bold text-base sm:text-xl md:text-2xl ${promoCls} ${orientCls}`;
+        let kanji = PIECE_NAMES[p.type];
+        if (p.type === 'OU' && p.owner === 'SENTE') kanji = '王';
+        pieceEl.textContent = kanji;
+        cell.appendChild(pieceEl);
+      }
+
+      cell.addEventListener('click', () => handleCellClick(c, r));
+      gridEl.appendChild(cell);
+    });
+  });
+
+  const topOwner = app.flipped ? 'SENTE' : 'GOTE';
+  const bottomOwner = app.flipped ? 'GOTE' : 'SENTE';
+  const senteName = app.kifData.meta.sente || '先手';
+  const goteName = app.kifData.meta.gote || '後手';
+
+  document.getElementById('topPlayerMark').textContent = topOwner === 'SENTE' ? '▲' : '△';
+  document.getElementById('topPlayerMark').className = `inline-flex w-4 h-4 rounded ${topOwner === 'SENTE' ? 'bg-amber-600' : 'bg-stone-800'} text-white text-[10px] items-center justify-center shrink-0`;
+  document.getElementById('topPlayerLabel').textContent = topOwner === 'SENTE' ? `先手：${senteName}` : `後手：${goteName}`;
+  document.getElementById('topTurnBadge').classList.toggle('hidden', state.turn !== topOwner);
+
+  document.getElementById('bottomPlayerMark').textContent = bottomOwner === 'SENTE' ? '▲' : '△';
+  document.getElementById('bottomPlayerMark').className = `inline-flex w-4 h-4 rounded ${bottomOwner === 'SENTE' ? 'bg-amber-600' : 'bg-stone-800'} text-white text-[10px] items-center justify-center shrink-0`;
+  document.getElementById('bottomPlayerLabel').textContent = bottomOwner === 'SENTE' ? `先手：${senteName}` : `後手：${goteName}`;
+  document.getElementById('bottomTurnBadge').classList.toggle('hidden', state.turn !== bottomOwner);
+
+  renderHand(topOwner, document.getElementById('topHand'), state);
+  renderHand(bottomOwner, document.getElementById('bottomHand'), state);
+}
+
+function renderHand(owner, container, state) {
+  container.innerHTML = '';
+  const hand = state.hands[owner];
+  let hasPiece = false;
+
+  for (const piece of HAND_ORDER) {
+    const cnt = hand[piece] || 0;
+    if (cnt <= 0) continue;
+    hasPiece = true;
+
+    const btn = document.createElement('button');
+    const selected = app.selection && app.selection.type === 'HAND' && app.selection.owner === owner && app.selection.piece === piece;
+    btn.className = `px-2.5 py-1 rounded-lg font-shogi font-bold text-sm flex items-center gap-1 transition shadow-sm ${
+      selected
+        ? 'bg-blue-600 text-white ring-2 ring-blue-300'
+        : 'bg-[#fef7e6] hover:bg-amber-50 text-stone-900 border border-amber-800/30'
+    }`;
+    btn.innerHTML = `<span>${PIECE_NAMES[piece]}</span>${cnt > 1 ? `<span class="text-xs font-sans font-bold text-amber-800 ${selected ? '!text-amber-100' : ''}">×${cnt}</span>` : ''}`;
+    btn.addEventListener('click', () => handleHandClick(owner, piece));
+    container.appendChild(btn);
+  }
+
+  if (!hasPiece) {
+    container.innerHTML = `<span class="text-xs text-stone-800/65 italic">持ち駒なし</span>`;
+  }
+}
+
+/**
+ * ステータス＆評価値＆分岐バナー描画
+ */
+function renderStatusAndBanner() {
+  const moveTextEl = document.getElementById('currentMoveText');
+  const timeTextEl = document.getElementById('currentTimeText');
+  const evalBadgeEl = document.getElementById('currentEvalBadge');
+  const varBanner = document.getElementById('variationBanner');
+  const varDesc = document.getElementById('variationDescription');
+  const varPrevBtn = document.getElementById('varPrevBtn');
+  const varNextBtn = document.getElementById('varNextBtn');
+
+  const ev = getActiveEval();
+  const sign = ev > 0 ? '+' : '';
+  let status = '互角';
+  let cls = 'bg-stone-200 text-stone-700';
+  if (ev >= 800) { status = '先手優勢'; cls = 'bg-amber-200 text-amber-950'; }
+  else if (ev >= 250) { status = '先手有利'; cls = 'bg-amber-100 text-amber-900'; }
+  else if (ev <= -800) { status = '後手優勢'; cls = 'bg-rose-200 text-rose-950'; }
+  else if (ev <= -250) { status = '後手有利'; cls = 'bg-rose-100 text-rose-900'; }
+
+  if (app.drill.active && !app.drill.answered) {
+    evalBadgeEl.className = 'px-2 py-0.5 rounded-md font-mono font-bold bg-emerald-100 text-emerald-900 border border-emerald-300';
+    evalBadgeEl.textContent = '評価値: ？？？ (ドリル解答中)';
+  } else {
+    evalBadgeEl.className = `px-2 py-0.5 rounded-md font-mono font-bold ${cls}`;
+    evalBadgeEl.textContent = `評価値: ${sign}${ev} (${status})`;
+  }
+
+  if (app.mode === 'MAIN') {
+    varBanner.classList.add('hidden');
+    if (app.currentMoveIndex === 0) {
+      moveTextEl.textContent = '開始局面（0手目）';
+      timeTextEl.textContent = '';
+    } else {
+      const m = app.kifData.moves[app.currentMoveIndex - 1];
+      moveTextEl.textContent = `${m.num}手目：${m.label}`;
+      timeTextEl.textContent = m.time ? `(${m.time})` : '';
+    }
+  } else {
+    varBanner.classList.remove('hidden');
+    varDesc.textContent = `${app.varTitle}（検討 ${app.varStepIndex} / ${app.varMoves.length} 手目）`;
+
+    if (app.varMoves.length > 0) {
+      varPrevBtn.classList.remove('hidden');
+      varNextBtn.classList.remove('hidden');
+      varPrevBtn.disabled = app.varStepIndex <= 0;
+      varNextBtn.disabled = app.varStepIndex >= app.varMoves.length;
+      varPrevBtn.classList.toggle('opacity-40', app.varStepIndex <= 0);
+      varNextBtn.classList.toggle('opacity-40', app.varStepIndex >= app.varMoves.length);
+    } else {
+      varPrevBtn.classList.add('hidden');
+      varNextBtn.classList.add('hidden');
+    }
+
+    if (app.varStepIndex === 0) {
+      moveTextEl.textContent = `【分岐開始】本譜 ${app.varBaseIndex}手目の局面`;
+      timeTextEl.textContent = '';
+    } else {
+      const vm = app.varMoves[app.varStepIndex - 1];
+      moveTextEl.textContent = `【検討 ${app.varStepIndex}手目】${vm.label}`;
+      timeTextEl.textContent = '';
+    }
+  }
+}
+
+/**
+ * Canvas 評価値グラフ描画
+ */
+function renderEvalChart() {
+  const canvas = document.getElementById('evalChartCanvas');
+  const overlay = document.getElementById('emptyChartOverlay');
+  const summaryEl = document.getElementById('evalSummaryText');
+
+  if (!app.hasLoadedKif || app.kifData.evals.length <= 1) {
+    overlay.classList.remove('hidden');
+    summaryEl.textContent = '';
+    return;
+  }
+
+  overlay.classList.add('hidden');
+  const dpr = window.devicePixelRatio || 1;
+  const rect = canvas.getBoundingClientRect();
+  if (rect.width === 0 || rect.height === 0) return;
+
+  canvas.width = rect.width * dpr;
+  canvas.height = rect.height * dpr;
+
+  const ctx = canvas.getContext('2d');
+  ctx.scale(dpr, dpr);
+
+  const w = rect.width;
+  const h = rect.height;
+  const padL = 38;
+  const padR = 10;
+  const padT = 10;
+  const padB = 16;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+  const midY = padT + plotH / 2;
+
+  ctx.clearRect(0, 0, w, h);
+
+  ctx.fillStyle = 'rgba(251, 191, 36, 0.07)';
+  ctx.fillRect(padL, padT, plotW, plotH / 2);
+  ctx.fillStyle = 'rgba(244, 63, 94, 0.07)';
+  ctx.fillRect(padL, midY, plotW, plotH / 2);
+
+  const maxRange = 2000;
+  const valToY = (v) => {
+    const clamped = Math.max(-maxRange, Math.min(maxRange, v));
+    return midY - (clamped / maxRange) * (plotH / 2);
+  };
+
+  ctx.strokeStyle = '#e7e5e4';
+  ctx.lineWidth = 1;
+  [1000, -1000].forEach(v => {
+    const y = valToY(v);
+    ctx.beginPath();
+    ctx.moveTo(padL, y);
+    ctx.lineTo(padL + plotW, y);
+    ctx.stroke();
+  });
+
+  ctx.strokeStyle = '#a8a29e';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(padL, midY);
+  ctx.lineTo(padL + plotW, midY);
+  ctx.stroke();
+
+  ctx.fillStyle = '#78716c';
+  ctx.font = '10px monospace';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('+2000', padL - 4, padT + 4);
+  ctx.fillText('0', padL - 4, midY);
+  ctx.fillText('-2000', padL - 4, padT + plotH - 4);
+
+  const evals = app.kifData.evals;
+  const totalPlies = evals.length - 1;
+  const idxToX = (idx) => padL + (idx / Math.max(1, totalPlies)) * plotW;
+
+  ctx.beginPath();
+  ctx.moveTo(idxToX(0), midY);
+  for (let i = 0; i <= totalPlies; i++) {
+    ctx.lineTo(idxToX(i), valToY(evals[i]));
+  }
+  ctx.lineTo(idxToX(totalPlies), midY);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(217, 119, 6, 0.16)';
+  ctx.fill();
+
+  ctx.beginPath();
+  for (let i = 0; i <= totalPlies; i++) {
+    const x = idxToX(i);
+    const y = valToY(evals[i]);
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.strokeStyle = '#b45309';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  app.kifData.turningPoints.forEach(tp => {
+    const x = idxToX(tp.moveIndex);
+    const y = valToY(tp.currEval);
+    ctx.beginPath();
+    ctx.arc(x, y, 4, 0, Math.PI * 2);
+    ctx.fillStyle = '#e11d48';
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+  });
+
+  const activeIdx = app.mode === 'MAIN' ? app.currentMoveIndex : app.varBaseIndex;
+  const curX = idxToX(activeIdx);
+  const curY = valToY(evals[activeIdx]);
+
+  ctx.strokeStyle = '#2563eb';
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([3, 2]);
+  ctx.beginPath();
+  ctx.moveTo(curX, padT);
+  ctx.lineTo(curX, padT + plotH);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  ctx.beginPath();
+  ctx.arc(curX, curY, 4.5, 0, Math.PI * 2);
+  ctx.fillStyle = '#2563eb';
+  ctx.fill();
+
+  const lastEv = evals[evals.length - 1];
+  summaryEl.textContent = `最終評価値: ${lastEv > 0 ? '+' : ''}${lastEv}`;
+}
+
+/**
+ * 急変ポイント一覧の描画
+ */
+function renderTurningPoints() {
+  const container = document.getElementById('turningPointsContainer');
+  const badge = document.getElementById('turningPointCountBadge');
+
+  if (!app.hasLoadedKif) {
+    badge.textContent = '0件';
+    container.innerHTML = `
+      <div class="py-6 text-center text-xs text-stone-500">
+        KIFを読み込むと、評価値が大きく変動した局面を自動抽出し、変動幅と要因を表示します。
+      </div>
+    `;
+    return;
+  }
+
+  const allTps = app.kifData.turningPoints;
+  const tps = app.openingOnly ? allTps.filter(tp => tp.moveIndex <= 45) : allTps;
+  badge.textContent = app.openingOnly ? `${tps.length}件 / 全${allTps.length}件` : `${tps.length}件`;
+
+  if (tps.length === 0) {
+    container.innerHTML = `
+      <div class="py-6 text-center text-xs text-stone-500">
+        ${app.openingOnly ? '序中盤（1〜45手目）の大きな評価値急変は検出されませんでした。' : '大きな評価値急変（±220以上）は検出されませんでした。'}
+      </div>
+    `;
+    return;
+  }
+
+  container.innerHTML = '';
+  tps.forEach(tp => {
+    const item = document.createElement('div');
+    item.className = 'p-2.5 rounded-xl hover:bg-stone-50 transition space-y-1.5';
+
+    const deltaText = tp.delta > 0 ? `+${tp.delta}` : `${tp.delta}`;
+    const deltaCls = tp.delta > 0 ? 'text-amber-700' : 'text-rose-700';
+    const phaseBadge = tp.moveIndex <= 45
+      ? `<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 border border-emerald-300 text-[10px] font-bold">序中盤</span>`
+      : '';
+
+    item.innerHTML = `
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <span class="font-bold text-xs text-stone-900">${tp.moveIndex}手目 ${tp.moveLabel}</span>
+          ${phaseBadge}
+          <span class="px-1.5 py-0.5 rounded border text-[10px] font-bold ${tp.tagClass}">${tp.tag}</span>
+        </div>
+        <span class="font-mono text-xs font-bold ${deltaCls} shrink-0">変動 ${deltaText}</span>
+      </div>
+      <p class="text-[11px] text-stone-600 leading-snug">${tp.reason}</p>
+      <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
+        <button class="tp-drill-btn px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-bold shadow-sm transition">
+          🎯 次の一手ドリル
+        </button>
+        <button class="tp-jump-btn px-2.5 py-1 rounded-lg bg-stone-800 hover:bg-stone-700 text-white text-[11px] font-medium transition">
+          その局面へ
+        </button>
+        <button class="tp-prev-btn px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-200 text-[11px] font-bold transition">
+          🔍 1手前から検討
+        </button>
+      </div>
+    `;
+
+    item.querySelector('.tp-drill-btn').addEventListener('click', () => {
+      startNextMoveDrill(tp.moveIndex);
+    });
+
+    item.querySelector('.tp-jump-btn').addEventListener('click', () => {
+      exitDrillMode(false);
+      goToMainMove(tp.moveIndex);
+    });
+
+    item.querySelector('.tp-prev-btn').addEventListener('click', () => {
+      exitDrillMode(false);
+      const prevIdx = Math.max(0, tp.moveIndex - 1);
+      goToMainMove(prevIdx);
+      showToast(`${prevIdx}手目に移動しました。駒を動かして変化を試せます`);
+    });
+
+    container.appendChild(item);
+  });
+}
+
+/**
+ * 棋譜リスト描画
+ */
+function renderMoveList() {
+  const container = document.getElementById('moveListContainer');
+  const header = document.getElementById('moveListHeader');
+  container.innerHTML = '';
+
+  const total = app.kifData.moves.length;
+  header.textContent = `棋譜一覧（全${total}手）`;
+
+  const tpMap = new Map();
+  if (app.hasLoadedKif) {
+    app.kifData.turningPoints.forEach(tp => tpMap.set(tp.moveIndex, tp));
+  }
+
+  const zeroRow = document.createElement('div');
+  zeroRow.className = `px-3 py-2 flex items-center justify-between cursor-pointer transition ${
+    app.mode === 'MAIN' && app.currentMoveIndex === 0 ? 'bg-amber-100/90 font-bold text-amber-950' : 'hover:bg-stone-50 text-stone-600'
+  }`;
+  zeroRow.innerHTML = `<span>0. 開始局面</span><span class="text-[11px] text-stone-400">平手初期配置</span>`;
+  zeroRow.addEventListener('click', () => goToMainMove(0));
+  container.appendChild(zeroRow);
+
+  app.kifData.moves.forEach((m, idx) => {
+    const moveIdx = idx + 1;
+    const isCur = app.mode === 'MAIN' && app.currentMoveIndex === moveIdx;
+    const tp = tpMap.get(moveIdx);
+    const ev = app.kifData.evals[moveIdx] || 0;
+
+    const row = document.createElement('div');
+    row.id = `move-row-${moveIdx}`;
+    row.className = `px-3 py-1.5 flex items-center justify-between cursor-pointer transition ${
+      isCur
+        ? 'bg-amber-200/80 font-bold text-stone-950'
+        : tp
+        ? 'bg-rose-50/50 hover:bg-rose-100/60 text-stone-800'
+        : 'hover:bg-stone-50 text-stone-700'
+    }`;
+
+    const tpBadge = tp
+      ? `<span class="ml-1.5 px-1.5 py-0.5 rounded bg-rose-600 text-white text-[10px] font-bold">⚡急変</span>`
+      : '';
+
+    row.innerHTML = `
+      <div class="flex items-center">
+        <span class="w-8 text-stone-400 font-mono text-xs">${m.num}</span>
+        <span class="font-shogi">${m.label}</span>
+        ${tpBadge}
+      </div>
+      <div class="flex items-center gap-2 text-[11px] font-mono">
+        <span class="${ev >= 0 ? 'text-amber-800' : 'text-rose-700'}">${ev > 0 ? '+' : ''}${ev}</span>
+        <span class="text-stone-400">${m.time || ''}</span>
+      </div>
+    `;
+
+    row.addEventListener('click', () => goToMainMove(moveIdx));
+    container.appendChild(row);
+  });
+
+  if (app.mode === 'MAIN' && app.currentMoveIndex > 0) {
+    const activeRow = document.getElementById(`move-row-${app.currentMoveIndex}`);
+    if (activeRow) {
+      activeRow.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+  }
+}
+
+function goToMainMove(index) {
+  stopAutoPlay();
+  const max = app.kifData.moves.length;
+  app.mode = 'MAIN';
+  app.currentMoveIndex = Math.max(0, Math.min(max, index));
+  app.selection = null;
+  renderAll();
+}
+
+/**
+ * AI推奨候補手の読み筋（PV）を自由検討モードへ展開して盤面再現
+ */
+function applyPVToVariation(pvMoves, titlePrefix = 'AI推奨変化') {
+  stopAutoPlay();
+  const baseIdx = app.mode === 'MAIN' ? app.currentMoveIndex : app.varBaseIndex;
+  const baseState = cloneState(app.kifData.states[baseIdx]);
+
+  app.mode = 'FREE_VAR';
+  app.varBaseIndex = baseIdx;
+  app.varTitle = `${titlePrefix}（本譜 ${baseIdx}手目から分岐）`;
+  app.varMoves = [];
+  app.varStates = [baseState];
+  app.varEvals = [evaluateBoard(baseState)];
+
+  let cur = baseState;
+  for (const mv of pvMoves) {
+    cur = applyMoveStrict(cur, { ...mv, owner: cur.turn });
+    app.varMoves.push(mv);
+    app.varStates.push(cur);
+    app.varEvals.push(evaluateBoard(cur));
+  }
+  app.varStepIndex = Math.min(1, app.varMoves.length);
+  app.selection = null;
+  renderAll();
+}
+
+/**
+ * 現在局面の Multi-PV 候補手と読み筋パネル描画
+ */
+function renderCandidateMoves(maxDepth = 3, budgetMs = 140) {
+  const container = document.getElementById('candidateMovesContainer');
+  const badge = document.getElementById('pvStatusBadge');
+  if (!container) return;
+
+  if (app.drill.active && !app.drill.answered) {
+    if (badge) badge.textContent = '🔒 ドリル出題中';
+    container.innerHTML = `
+      <div class="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-center space-y-2">
+        <p class="text-xs font-bold text-emerald-950">🎯 次の一手ミニドリル出題中</p>
+        <p class="text-[11px] text-emerald-800 leading-relaxed">
+          先入観なしで考えられるよう、AI候補手と評価値を一時的に隠しています。<br>
+          左の盤面で駒を動かしてあなたの1手を指してください。
+        </p>
+      </div>
+    `;
+    return;
+  }
+
+  const state = getActiveState();
+  const candidates = searchMultiPV(state, maxDepth, 3, budgetMs);
+
+  if (candidates.length === 0) {
+    if (badge) badge.textContent = '終了局面';
+    container.innerHTML = `<div class="text-stone-500 text-center py-3">合法手がありません（詰み・終了局面）</div>`;
+    return;
+  }
+
+  const d = candidates[0].completedDepth || maxDepth;
+  if (badge) badge.textContent = `${d}手読み＋静止探索`;
+
+  // 本譜の次の手がもし指されていれば比較基準を取得
+  let actualNextMove = null;
+  let actualNextEval = null;
+  if (app.mode === 'MAIN' && app.currentMoveIndex < app.kifData.moves.length) {
+    actualNextMove = app.kifData.moves[app.currentMoveIndex];
+    actualNextEval = app.kifData.evals[app.currentMoveIndex + 1];
+  }
+
+  container.innerHTML = '';
+  candidates.forEach((cand, idx) => {
+    const sign = cand.score > 0 ? '+' : '';
+    const scoreCls = cand.score >= 0 ? 'text-amber-900 bg-amber-100 border-amber-300' : 'text-rose-900 bg-rose-100 border-rose-300';
+    const pvText = cand.pv.map(m => m.label).join(' → ');
+    const isPlayed = actualNextMove && actualNextMove.label === cand.move.label;
+
+    let diffBadge = '';
+    if (isPlayed) {
+      diffBadge = `<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-300 text-[10px] font-bold">本譜と一致</span>`;
+    } else if (actualNextEval !== null) {
+      const moverSign = state.turn === 'SENTE' ? 1 : -1;
+      const gain = (cand.score - actualNextEval) * moverSign;
+      if (gain >= 120) {
+        diffBadge = `<span class="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 border border-indigo-300 text-[10px] font-bold">本譜より +${gain} 改善</span>`;
+      }
+    }
+
+    const card = document.createElement('div');
+    card.className = 'p-2 rounded-xl border border-stone-200 bg-stone-50/85 hover:bg-indigo-50/40 transition space-y-1';
+    card.innerHTML = `
+      <div class="flex items-center justify-between gap-1.5 flex-wrap">
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <span class="px-1.5 py-0.5 rounded bg-[#232946] text-white font-bold text-[10px]">候補${idx + 1}</span>
+          <span class="font-shogi font-bold text-sm text-stone-900">${cand.move.label}</span>
+          ${diffBadge}
+        </div>
+        <span class="px-2 py-0.5 rounded border font-mono font-bold text-[11px] ${scoreCls}">${sign}${cand.score}</span>
+      </div>
+      <div class="text-[11px] text-stone-600 font-shogi leading-relaxed break-all">
+        読み筋：${pvText}
+      </div>
+      <div class="pt-0.5 flex justify-end">
+        <button class="play-pv-btn px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white text-[11px] font-bold shadow-sm transition">
+          ▶ この変化を盤面で再現（全${cand.pv.length}手）
+        </button>
+      </div>
+    `;
+
+    card.querySelector('.play-pv-btn').addEventListener('click', () => {
+      applyPVToVariation(cand.pv, `候補${idx + 1}: ${cand.move.label}`);
+      showToast(`候補${idx + 1}（${cand.move.label}）の変化を展開しました。「分岐1手進む」で確認できます`);
+    });
+
+    container.appendChild(card);
+  });
+}
+
+function renderAll() {
+  renderBoard();
+  renderStatusAndBanner();
+  renderEvalChart();
+  renderMoveList();
+  renderCandidateMoves(3, 130);
+}
+
+/**
+ * まっさらな平手初期配置（0手目）にリセット
+ */
+/**
+ * ==========================================
+ * 機能3：次の一手ミニドリル（答えを隠して1手指す）
+ * ==========================================
+ */
+function startNextMoveDrill(tpMoveIndex) {
+  if (!app.hasLoadedKif || tpMoveIndex < 1 || tpMoveIndex > app.kifData.moves.length) return;
+  stopAutoPlay();
+
+  const prevIdx = tpMoveIndex - 1;
+  const actualMove = app.kifData.moves[prevIdx];
+  const prevState = app.kifData.states[prevIdx];
+
+  // AI最善と同じ深度・同じ方法（3手/180ms探索）で本譜手を評価し、公平に比較する
+  const scoredActual = scoreRootMove(prevState, actualMove);
+  const actualEval = scoredActual !== null ? scoredActual : (app.kifData.evals[tpMoveIndex] || 0);
+
+  // 事前にこの局面の最善候補手を計算して保持
+  const bestCandidates = searchMultiPV(prevState, 3, 3, 180);
+
+  app.drill = {
+    active: true,
+    answered: false,
+    tpMoveIndex,
+    prevMoveIndex: prevIdx,
+    actualMove,
+    actualEval,
+    userMove: null,
+    userEval: 0,
+    bestCandidates
+  };
+
+  app.mode = 'MAIN';
+  app.currentMoveIndex = prevIdx;
+  app.selection = null;
+
+  const turnLabel = prevState.turn === 'SENTE' ? '▲先手番' : '△後手番';
+  document.getElementById('drillBanner').classList.remove('hidden');
+  document.getElementById('drillResultPanel').classList.add('hidden');
+  document.getElementById('drillNextProblemBtn').classList.add('hidden');
+  document.getElementById('drillRevealBtn').classList.remove('hidden');
+  document.getElementById('drillPromptText').textContent =
+    `【第${tpMoveIndex}手目の急変問題（${turnLabel}）】本譜は「${actualMove.label}」で大きく形勢が動きました。あなたなら何を指しますか？`;
+
+  renderAll();
+  showToast(`ドリル開始（${prevIdx}手目）：評価値を非表示にしました`);
+}
+
+function evaluateDrillAnswer(userMoveObj) {
+  const prevIdx = app.drill.prevMoveIndex;
+  const baseState = cloneState(app.kifData.states[prevIdx]);
+  const nextState = applyMoveStrict(baseState, { ...userMoveObj, owner: baseState.turn });
+
+  // ユーザーの着手後の評価値（1手〜2手静止探索）
+  const userEval = evaluateBoard(nextState);
+  const moverSign = baseState.turn === 'SENTE' ? 1 : -1;
+
+  const bestCand = app.drill.bestCandidates[0] || null;
+  const bestScore = bestCand ? bestCand.score : userEval;
+  const bestLabel = bestCand ? bestCand.move.label : '―';
+  const actualLabel = app.drill.actualMove ? app.drill.actualMove.label : '―';
+  const actualEval = app.drill.actualEval;
+
+  // 最善手との差（自分視点：0に近いほど最善、マイナスが大きいほど損）
+  const diffFromBest = (userEval - bestScore) * moverSign;
+  const diffFromActual = (userEval - actualEval) * moverSign;
+
+  let grade = '';
+  const hasLossGrade = window.ShogiAnalysis && typeof ShogiAnalysis.gradeLoss === 'function';
+  let lossInfo = null;
+  if (hasLossGrade) lossInfo = ShogiAnalysis.gradeLoss(baseState, userMoveObj);
+
+  if (bestCand && bestCand.move.label === userMoveObj.label) {
+    grade = '🏆 AI第1候補と完全一致！（大正解）';
+  } else if (lossInfo) {
+    // loss-based grading: compare expected material/time loss to the mover's own effective gain
+    if (lossInfo.tier === 'blunder') {
+      const refs = lossInfo.refutationLabels && lossInfo.refutationLabels.length ? `（反論候補：${lossInfo.refutationLabels.join('・')}）` : '';
+      grade = `💥 大損！想定実損 ${Math.max(0, lossInfo.expectedLoss)}${refs}`;
+    } else if (lossInfo.tier === 'question') {
+      grade = '❓ 疑问手';
+    } else if (lossInfo.tier === 'good') {
+      grade = `✨ 好手！実質 ${lossInfo.userGain} の有利 gained`;
+    } else {
+      grade = '👍 まずまずの一手';
+    }
+  } else if (diffFromBest >= -60) {
+    grade = '✨ 好手！AI最善と遜色ない有力手です';
+  } else if (diffFromBest >= -180) {
+    grade = '👍 まずまずの一手（微差で次善）';
+  } else {
+    grade = '💡 惜しい！別の狙い筋がありそうです';
+  }
+
+  app.drill.answered = true;
+  app.drill.userMove = userMoveObj;
+  app.drill.userEval = userEval;
+
+  // 自由検討モードとして盤面にユーザーの着手を反映
+  app.mode = 'FREE_VAR';
+  app.varBaseIndex = prevIdx;
+  app.varTitle = `ドリル解答：${userMoveObj.label}（本譜 ${prevIdx}手目から）`;
+  app.varMoves = [userMoveObj];
+  app.varStates = [baseState, nextState];
+  app.varEvals = [evaluateBoard(baseState), userEval];
+  app.varStepIndex = 1;
+  app.selection = null;
+
+  const fmt = (v) => (v > 0 ? `+${v}` : `${v}`);
+  document.getElementById('drillResultPanel').classList.remove('hidden');
+  document.getElementById('drillRevealBtn').classList.add('hidden');
+  document.getElementById('drillNextProblemBtn').classList.remove('hidden');
+  document.getElementById('drillGradeBadge').textContent = grade;
+  document.getElementById('drillScoreCompareText').textContent =
+    `あなた: ${userMoveObj.label} (${fmt(userEval)}) ｜ AI最善: ${bestLabel} (${fmt(bestScore)}) ｜ 本譜: ${actualLabel} (${fmt(actualEval)})`;
+
+  const gainMsg = diffFromActual >= 80
+    ? `本譜の「${actualLabel}」よりも自分視点で +${diffFromActual} 点改善しています！`
+    : `右側の「候補手・読み筋」からAI推奨手順を盤面で再生して比較できます。`;
+  document.getElementById('drillFeedbackDetail').textContent = gainMsg;
+
+  renderAll();
+}
+
+function revealDrillAnswer() {
+  if (!app.drill.active) return;
+  app.drill.answered = true;
+  const bestCand = app.drill.bestCandidates[0] || null;
+  const bestLabel = bestCand ? bestCand.move.label : '―';
+  const bestScore = bestCand ? bestCand.score : 0;
+  const actualLabel = app.drill.actualMove ? app.drill.actualMove.label : '―';
+  const fmt = (v) => (v > 0 ? `+${v}` : `${v}`);
+
+  document.getElementById('drillResultPanel').classList.remove('hidden');
+  document.getElementById('drillRevealBtn').classList.add('hidden');
+  document.getElementById('drillNextProblemBtn').classList.remove('hidden');
+  document.getElementById('drillGradeBadge').textContent = '👀 解答オープン';
+  document.getElementById('drillScoreCompareText').textContent =
+    `AI最善: ${bestLabel} (${fmt(bestScore)}) ｜ 本譜: ${actualLabel} (${fmt(app.drill.actualEval)})`;
+  document.getElementById('drillFeedbackDetail').textContent =
+    '右側の「候補手・読み筋（Multi-PV）」のロックを解除しました。推奨変化を再生して確認できます。';
+
+  renderAll();
+}
+
+function goToNextDrillProblem() {
+  if (!app.hasLoadedKif) return;
+  const pool = app.openingOnly
+    ? app.kifData.turningPoints.filter(tp => tp.moveIndex <= 45)
+    : app.kifData.turningPoints;
+  if (pool.length === 0) {
+    showToast('出題できる急変ポイントがありません');
+    return;
+  }
+  const nextTp = pool.find(tp => tp.moveIndex > app.drill.tpMoveIndex) || pool[0];
+  startNextMoveDrill(nextTp.moveIndex);
+}
+
+function exitDrillMode(rerender = true) {
+  app.drill.active = false;
+  app.drill.answered = false;
+  const banner = document.getElementById('drillBanner');
+  if (banner) banner.classList.add('hidden');
+  if (rerender) renderAll();
+}
+
+/**
+ * ==========================================
+ * 機能4：複数KIF一括分析（序中盤の苦手パターン集計）
+ * ==========================================
+ */
+async function handleBatchFilesSelected(fileList) {
+  const files = Array.from(fileList || []);
+  if (files.length === 0) return;
+
+  showToast(`${files.length}件の棋譜ファイルを解析中...`);
+  let added = 0;
+
+  for (const file of files) {
+    try {
+      const text = await file.text();
+      const parsed = parseKifText(text);
+      if (parsed.moves.length > 0) {
+        app.batchGames.push({
+          fileName: file.name,
+          rawText: text,
+          parsed
+        });
+        added++;
+      }
+    } catch (err) {
+      console.warn('KIF parse skipped:', file.name, err);
+    }
+  }
+
+  document.getElementById('batchFileCountLabel').textContent = `現在 ${app.batchGames.length} 局読み込み済み`;
+  renderBatchAnalytics();
+  showToast(`${added}局の解析が完了しました`);
+}
+
+function renderBatchAnalytics() {
+  const emptyEl = document.getElementById('batchEmptyState');
+  const resEl = document.getElementById('batchResultsArea');
+
+  if (app.batchGames.length === 0) {
+    emptyEl.classList.remove('hidden');
+    resEl.classList.add('hidden');
+    return;
+  }
+
+  emptyEl.classList.add('hidden');
+  resEl.classList.remove('hidden');
+
+  const targetName = (document.getElementById('batchPlayerNameInput').value || '').trim().toLowerCase();
+
+  let senteGames = 0;
+  let goteGames = 0;
+  let totalMovesSum = 0;
+
+  const milestones = [10, 20, 30, 40, 50];
+  const milestoneStats = {};
+  milestones.forEach(m => {
+    milestoneStats[m] = { all: [], sente: [], gote: [] };
+  });
+
+  const openingBadTps = [];
+
+  app.batchGames.forEach((game, gIdx) => {
+    const { meta, moves, evals, turningPoints } = game.parsed;
+    totalMovesSum += moves.length;
+
+    let perspective = 'SENTE'; // 'SENTE' | 'GOTE'
+    if (targetName) {
+      const s = (meta.sente || '').toLowerCase();
+      const g = (meta.gote || '').toLowerCase();
+      if (g.includes(targetName) && !s.includes(targetName)) {
+        perspective = 'GOTE';
+      }
+    }
+
+    if (perspective === 'SENTE') senteGames++;
+    else goteGames++;
+
+    const sign = perspective === 'SENTE' ? 1 : -1;
+
+    milestones.forEach(m => {
+      if (evals.length > m) {
+        const myEv = evals[m] * sign;
+        milestoneStats[m].all.push(myEv);
+        if (perspective === 'SENTE') milestoneStats[m].sente.push(myEv);
+        else milestoneStats[m].gote.push(myEv);
+      }
+    });
+
+    // 序中盤（1〜45手目）の急変ポイント抽出（自分の手番で損をした手を優先）
+    turningPoints.forEach(tp => {
+      if (tp.moveIndex > 45) return;
+      const mover = tp.moveIndex % 2 === 1 ? 'SENTE' : 'GOTE';
+      const myGain = tp.delta * sign; // 自分視点の変化量（マイナスは悪化）
+      if (!targetName || mover === perspective || myGain <= -220) {
+        openingBadTps.push({
+          gameIdx: gIdx,
+          fileName: game.fileName,
+          sente: meta.sente,
+          gote: meta.gote,
+          perspective,
+          moveIndex: tp.moveIndex,
+          moveLabel: tp.moveLabel,
+          myGain,
+          currMyEval: tp.currEval * sign,
+          reason: tp.reason
+        });
+      }
+    });
+  });
+
+  const avg = (arr) => arr.length ? Math.round(arr.reduce((a, b) => a + b, 0) / arr.length) : null;
+  const fmt = (v) => v === null ? '―' : (v > 0 ? `+${v}` : `${v}`);
+
+  const avg40All = avg(milestoneStats[40].all);
+  const avg40Sente = avg(milestoneStats[40].sente);
+  const avg40Gote = avg(milestoneStats[40].gote);
+
+  // サマリーカード
+  document.getElementById('batchSummaryCards').innerHTML = `
+    <div class="p-3 rounded-xl bg-stone-50 border border-stone-200">
+      <div class="text-[11px] text-stone-500">解析対局数</div>
+      <div class="text-base font-bold text-stone-900 mt-0.5">${app.batchGames.length}局 <span class="text-xs font-normal text-stone-500">(▲${senteGames} / △${goteGames})</span></div>
+    </div>
+    <div class="p-3 rounded-xl bg-stone-50 border border-stone-200">
+      <div class="text-[11px] text-stone-500">40手目 平均形勢（全体）</div>
+      <div class="text-base font-mono font-bold ${avg40All !== null && avg40All >= 0 ? 'text-amber-700' : 'text-rose-700'} mt-0.5">${fmt(avg40All)}</div>
+    </div>
+    <div class="p-3 rounded-xl bg-stone-50 border border-stone-200">
+      <div class="text-[11px] text-stone-500">40手目 平均形勢（先手番）</div>
+      <div class="text-base font-mono font-bold ${avg40Sente !== null && avg40Sente >= 0 ? 'text-amber-700' : 'text-rose-700'} mt-0.5">${fmt(avg40Sente)}</div>
+    </div>
+    <div class="p-3 rounded-xl bg-stone-50 border border-stone-200">
+      <div class="text-[11px] text-stone-500">40手目 平均形勢（後手番）</div>
+      <div class="text-base font-mono font-bold ${avg40Gote !== null && avg40Gote >= 0 ? 'text-amber-700' : 'text-rose-700'} mt-0.5">${fmt(avg40Gote)}</div>
+    </div>
+  `;
+
+  // 手数帯別バー描画
+  const barsContainer = document.getElementById('batchMilestoneBars');
+  barsContainer.innerHTML = '';
+
+  milestones.forEach(m => {
+    const vAll = avg(milestoneStats[m].all);
+    const vSente = avg(milestoneStats[m].sente);
+    const vGote = avg(milestoneStats[m].gote);
+    const nCount = milestoneStats[m].all.length;
+
+    const clamped = vAll === null ? 0 : Math.max(-1000, Math.min(1000, vAll));
+    const pct = Math.min(50, Math.abs(clamped) / 20);
+    const isPos = clamped >= 0;
+
+    const row = document.createElement('div');
+    row.className = 'grid grid-cols-12 items-center gap-2 text-xs';
+    row.innerHTML = `
+      <div class="col-span-3 sm:col-span-2 font-bold text-stone-700">${m}手目 <span class="text-[10px] font-normal text-stone-400">(${nCount}局)</span></div>
+      <div class="col-span-5 sm:col-span-6 h-4 bg-stone-100 rounded-full relative overflow-hidden border border-stone-200">
+        <div class="absolute inset-y-0 left-1/2 w-px bg-stone-400 z-10"></div>
+        ${vAll !== null ? `<div class="absolute inset-y-0 ${isPos ? 'left-1/2 bg-amber-500' : 'right-1/2 bg-rose-500'}" style="width: ${pct}%;"></div>` : ''}
+      </div>
+      <div class="col-span-4 text-right font-mono text-[11px]">
+        <span class="font-bold ${isPos ? 'text-amber-800' : 'text-rose-700'}">${fmt(vAll)}</span>
+        <span class="text-stone-400 hidden sm:inline"> (▲${fmt(vSente)} / △${fmt(vGote)})</span>
+      </div>
+    `;
+    barsContainer.appendChild(row);
+  });
+
+  // 序中盤ワースト急変ランキング
+  openingBadTps.sort((a, b) => a.myGain - b.myGain);
+  const topBad = openingBadTps.slice(0, 15);
+  document.getElementById('batchTpTotalBadge').textContent = `${openingBadTps.length}件検出`;
+
+  const worstContainer = document.getElementById('batchWorstList');
+  if (topBad.length === 0) {
+    worstContainer.innerHTML = `<div class="p-6 text-center text-stone-500">序中盤（1〜45手目）での大きな形勢悪化は検出されませんでした。</div>`;
+    return;
+  }
+
+  worstContainer.innerHTML = '';
+  topBad.forEach((item, idx) => {
+    const row = document.createElement('div');
+    row.className = 'p-3 hover:bg-emerald-50/70 transition flex flex-wrap items-center justify-between gap-2 cursor-pointer';
+    row.innerHTML = `
+      <div class="space-y-0.5 min-w-0 flex-1">
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <span class="px-1.5 py-0.5 rounded bg-stone-800 text-white font-mono text-[10px] font-bold">#${idx + 1}</span>
+          <span class="font-bold text-stone-900">${item.moveIndex}手目 ${item.moveLabel}</span>
+          <span class="text-[11px] text-stone-500 truncate">（${item.fileName}：▲${item.sente} vs △${item.gote}）</span>
+        </div>
+        <p class="text-[11px] text-stone-600 truncate">${item.reason}</p>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <span class="font-mono font-bold text-rose-700">変動 ${item.myGain > 0 ? '+' : ''}${item.myGain}</span>
+        <button class="px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-bold shadow-sm">
+          🎯 この局面をドリル練習
+        </button>
+      </div>
+    `;
+
+    row.addEventListener('click', () => {
+      const g = app.batchGames[item.gameIdx];
+      if (!g) return;
+      document.getElementById('batchModal').classList.add('hidden');
+      loadKifData(g.rawText);
+      if (item.perspective === 'GOTE' && !app.flipped) {
+        app.flipped = true;
+      } else if (item.perspective === 'SENTE' && app.flipped) {
+        app.flipped = false;
+      }
+      startNextMoveDrill(item.moveIndex);
+    });
+
+    worstContainer.appendChild(row);
+  });
+}
+
+function resetToInitialBlankState() {
+  stopAutoPlay();
+  exitDrillMode(false);
+  const initState = createInitialState();
+  app.kifData = {
+    meta: { date: '', handicap: '平手', sente: '先手', gote: '後手', timeLimit: '', result: '' },
+    moves: [],
+    states: [initState],
+    evals: [evaluateBoard(initState)],
+    turningPoints: []
+  };
+  app.hasLoadedKif = false;
+  app.currentMoveIndex = 0;
+  app.mode = 'MAIN';
+  app.varMoves = [];
+  app.varStates = [];
+  app.varEvals = [];
+  app.varStepIndex = 0;
+  app.selection = null;
+  app.pendingMove = null;
+
+  document.getElementById('gameMetaSubtitle').textContent =
+    '棋譜未読込（平手初期配置・0手目） ｜ 「KIF読込・貼付」から棋譜を読み込むとグラフと急変ポイントを解析します';
+
+  renderTurningPoints();
+  renderAll();
+
+  // weakness stats / drill panel reset (app/drills.js hook)
+  if (window.ShogiDrills && typeof ShogiDrills.onKifReset === 'function') ShogiDrills.onKifReset();
+}
+
+function loadKifData(kifText) {
+  const parsed = parseKifText(kifText);
+  if (parsed.moves.length === 0) return false;
+
+  stopAutoPlay();
+  exitDrillMode(false);
+  app.rawKifText = kifText;
+  app.kifData = parsed;
+  app.hasLoadedKif = true;
+  app.currentMoveIndex = 0;
+  app.mode = 'MAIN';
+  app.selection = null;
+
+  const infoParts = [];
+  if (parsed.meta.date) infoParts.push(parsed.meta.date);
+  infoParts.push(`${parsed.meta.handicap}${parsed.meta.timeLimit ? `（${parsed.meta.timeLimit}）` : ''}`);
+  infoParts.push(`▲${parsed.meta.sente} vs △${parsed.meta.gote}`);
+  if (parsed.meta.result) infoParts.push(parsed.meta.result);
+
+  document.getElementById('gameMetaSubtitle').textContent = infoParts.join(' ｜ ');
+
+  renderTurningPoints();
+  renderAll();
+
+  // weakness stats / drill panel sync (app/drills.js hook)
+  if (window.ShogiDrills && typeof ShogiDrills.onKifLoaded === 'function') ShogiDrills.onKifLoaded();
+  return true;
+}
+
+/**
+ * 初期化イベント登録
+ */
+window.addEventListener('DOMContentLoaded', () => {
+  resetToInitialBlankState();
+
+  window.addEventListener('resize', () => {
+    renderEvalChart();
+  });
+
+  document.getElementById('evalChartCanvas').addEventListener('click', (e) => {
+    if (!app.hasLoadedKif || app.kifData.evals.length <= 1) return;
+    const canvas = e.currentTarget;
+    const rect = canvas.getBoundingClientRect();
+    const clickX = e.clientX - rect.left;
+    const padL = 38;
+    const padR = 10;
+    const plotW = Math.max(1, rect.width - padL - padR);
+    const ratio = Math.max(0, Math.min(1, (clickX - padL) / plotW));
+    const idx = Math.round(ratio * (app.kifData.evals.length - 1));
+    goToMainMove(idx);
+  });
+
+  const deepBtn = document.getElementById('deepAnalyzeBtn');
+  if (deepBtn) {
+    let deepBusy = false;
+    deepBtn.addEventListener('click', async () => {
+      if (!app.hasLoadedKif || !window.ShogiAnalysis) return;
+      if (app.drill.active && !app.drill.answered) { showToast('ドリル出題中は深読みできません'); return; }
+      if (deepBusy) { showToast('深読み探索は進行中です…'); return; }
+      deepBusy = true;
+
+      const depthSel = document.getElementById('deepSearchDepth');
+      const depth = Math.max(4, Math.min(12, parseInt(depthSel && depthSel.value, 10) || 10));
+      const wBadge = document.getElementById('workerStatusBadge');
+      const pvBadge = document.getElementById('pvStatusBadge');
+      const container = document.getElementById('candidateMovesContainer');
+
+      try {
+        if (wBadge) wBadge.textContent = `🔍 Worker ${depth}手目探索中…`;
+        deepBtn.disabled = true;
+        showToast(`局面を深読み探索中（反復深さ拡張・${depth}手目まで）...`);
+        const res = await window.ShogiAnalysis.requestDeepSearch(getActiveState(), { depth: depth, budgetMs: 2500 });
+        deepBtn.disabled = false;
+
+        if (!res || !res.bestMoveLabel) {
+          if (wBadge) wBadge.textContent = '⚠️ 探索失敗';
+          showToast('深読み結果を取得できませんでした');
+          return;
+        }
+        if (wBadge) wBadge.textContent = `✅ Worker ${depth}手目完了（${Math.round(res.elapsedMs)}ms）`;
+
+        const itText = (res.iterations || []).slice(-3).map(i => `${i.depth}手:${i.score}`).join('・');
+        if (container) {
+          container.innerHTML = '';
+          const pvText = (res.pv || []).length ? res.pv.map(l => l).join(' ➡ ') : '―';
+          const card = document.createElement('div');
+          card.className = 'p-2 rounded-xl border border-stone-200 bg-indigo-50/80 space-y-1';
+          card.innerHTML = `
+            <div class="flex items-center justify-between gap-1.5 flex-wrap">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span class="px-1.5 py-0.5 rounded bg-indigo-600 text-white font-bold text-[10px]">Worker深読み</span>
+                <span class="font-shogi font-bold text-sm text-stone-900">${res.bestMoveLabel}</span>
+              </div>
+              <span class="px-2 py-0.5 rounded border font-mono font-bold text-[11px] ${res.bestScore >= 0 ? 'text-amber-900 bg-amber-100 border-amber-300' : 'text-rose-900 bg-rose-100 border-rose-300'}">${res.bestScore > 0 ? '+' : ''}${res.bestScore}</span>
+            </div>
+            <div class="text-[11px] text-stone-600 font-shogi leading-relaxed break-all">読み筋：${pvText}</div>
+            <div class="text-[10px] text-stone-400 truncate">${itText} ｜ 探索時間 ${Math.round(res.elapsedMs)}ms</div>`;
+          container.appendChild(card);
+        }
+        if (pvBadge) pvBadge.textContent = `🧠 Worker ${depth}手目`;
+        showToast(`深読み完了：${res.bestMoveLabel} を推奨（${itText}）`);
+      } catch (e) {
+        deepBtn.disabled = false;
+        if (wBadge) wBadge.textContent = '⚠️ 探索失敗';
+        showToast('深読み中にエラーが発生しました: ' + (e && e.message || e));
+        console.error(e);
+      } finally {
+        deepBusy = false;
+      }
+    });
+  }
+
+  document.getElementById('flipBoardBtn').addEventListener('click', () => {
+    app.flipped = !app.flipped;
+    renderBoard();
+    showToast(app.flipped ? '盤面を反転しました（後手視点）' : '盤面を通常表示に戻しました（先手視点）');
+  });
+
+  document.getElementById('btnFirst').addEventListener('click', () => {
+    if (app.mode === 'MAIN') goToMainMove(0);
+    else { app.varStepIndex = 0; app.selection = null; renderAll(); }
+  });
+
+  document.getElementById('btnPrev').addEventListener('click', () => {
+    if (app.mode === 'MAIN') goToMainMove(app.currentMoveIndex - 1);
+    else if (app.varStepIndex > 0) { app.varStepIndex--; app.selection = null; renderAll(); }
+  });
+
+  document.getElementById('btnNext').addEventListener('click', () => {
+    if (app.mode === 'MAIN') goToMainMove(app.currentMoveIndex + 1);
+    else if (app.varStepIndex < app.varMoves.length) { app.varStepIndex++; app.selection = null; renderAll(); }
+  });
+
+  document.getElementById('btnLast').addEventListener('click', () => {
+    if (app.mode === 'MAIN') goToMainMove(app.kifData.moves.length);
+    else { app.varStepIndex = app.varMoves.length; app.selection = null; renderAll(); }
+  });
+
+  document.getElementById('btnAutoPlay').addEventListener('click', () => {
+    if (app.autoPlayTimer) {
+      stopAutoPlay();
+      return;
+    }
+    if (!app.hasLoadedKif || app.kifData.moves.length === 0) {
+      showToast('先にKIF棋譜を読み込んでください');
+      return;
+    }
+    if (app.mode !== 'MAIN') {
+      goToMainMove(app.varBaseIndex);
+    }
+    if (app.currentMoveIndex >= app.kifData.moves.length) {
+      app.currentMoveIndex = 0;
+    }
+    document.getElementById('btnAutoPlay').textContent = '⏸ 停止';
+    app.autoPlayTimer = setInterval(() => {
+      if (app.currentMoveIndex < app.kifData.moves.length) {
+        app.currentMoveIndex++;
+        renderAll();
+      } else {
+        stopAutoPlay();
+      }
+    }, 850);
+  });
+
+  document.getElementById('varPrevBtn').addEventListener('click', () => {
+    if (app.varStepIndex > 0) {
+      app.varStepIndex--;
+      app.selection = null;
+      renderAll();
+    }
+  });
+
+  document.getElementById('varNextBtn').addEventListener('click', () => {
+    if (app.varStepIndex < app.varMoves.length) {
+      app.varStepIndex++;
+      app.selection = null;
+      renderAll();
+    }
+  });
+
+  document.getElementById('returnMainBtn').addEventListener('click', () => {
+    goToMainMove(app.varBaseIndex);
+    showToast(`本譜（${app.varBaseIndex}手目）に戻りました`);
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT') return;
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      document.getElementById('btnPrev').click();
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      document.getElementById('btnNext').click();
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      document.getElementById('btnFirst').click();
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      document.getElementById('btnLast').click();
+    }
+  });
+
+  document.getElementById('promoteYesBtn').addEventListener('click', () => {
+    if (!app.pendingMove) return;
+    const pm = app.pendingMove;
+    app.pendingMove = null;
+    document.getElementById('promoteModal').classList.add('hidden');
+    commitFreeMove({
+      from: pm.from,
+      to: pm.to,
+      piece: pm.piece,
+      promote: true,
+      isDrop: false,
+      label: `${pm.baseLabel}成`
+    });
+  });
+
+  document.getElementById('promoteNoBtn').addEventListener('click', () => {
+    if (!app.pendingMove) return;
+    const pm = app.pendingMove;
+    app.pendingMove = null;
+    document.getElementById('promoteModal').classList.add('hidden');
+    commitFreeMove({
+      from: pm.from,
+      to: pm.to,
+      piece: pm.piece,
+      promote: false,
+      isDrop: false,
+      label: `${pm.baseLabel}不成`
+    });
+  });
+
+  document.getElementById('toggleHelpBtn').addEventListener('click', () => {
+    document.getElementById('helpBanner').classList.toggle('hidden');
+  });
+  document.getElementById('closeHelpBtn').addEventListener('click', () => {
+    document.getElementById('helpBanner').classList.add('hidden');
+  });
+
+  const kifModal = document.getElementById('kifModal');
+  const kifTextarea = document.getElementById('kifInputTextarea');
+  const kifError = document.getElementById('kifErrorMsg');
+  const kifFileInput = document.getElementById('kifFileInput');
+
+  const openModal = () => {
+    kifError.classList.add('hidden');
+    kifFileInput.value = '';
+    kifModal.classList.remove('hidden');
+    setTimeout(() => kifTextarea.focus(), 50);
+  };
+
+  const closeModal = () => kifModal.classList.add('hidden');
+
+  document.getElementById('openKifModalBtn').addEventListener('click', openModal);
+  document.getElementById('overlayLoadKifBtn').addEventListener('click', openModal);
+  document.getElementById('closeKifModalBtn').addEventListener('click', closeModal);
+  document.getElementById('cancelKifBtn').addEventListener('click', closeModal);
+
+  kifFileInput.addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      kifTextarea.value = ev.target.result || '';
+      kifError.classList.add('hidden');
+    };
+    reader.readAsText(file, 'UTF-8');
+  });
+
+  document.getElementById('clearBoardBtn').addEventListener('click', () => {
+    kifTextarea.value = '';
+    resetToInitialBlankState();
+    closeModal();
+    showToast('平手初期配置（0手目）に戻しました');
+  });
+
+  document.getElementById('loadKifSubmitBtn').addEventListener('click', () => {
+    const text = kifTextarea.value.trim();
+    if (!text) {
+      kifError.textContent = 'KIF形式のテキストを貼り付けるか、ローカルファイルを選択してください。';
+      kifError.classList.remove('hidden');
+      return;
+    }
+    const ok = loadKifData(text);
+    if (!ok) {
+      kifError.textContent = '指し手を読み取れませんでした。KIF形式の書式をご確認ください。';
+      kifError.classList.remove('hidden');
+      return;
+    }
+    closeModal();
+    showToast(`棋譜を読み込みました（急変ポイント ${app.kifData.turningPoints.length}件検出）`);
+  });
+
+  // 序中盤（1〜45手）フィルタ切り替え
+  document.getElementById('openingOnlyFilter').addEventListener('change', (e) => {
+    app.openingOnly = e.target.checked;
+    renderTurningPoints();
+  });
+
+  // 次の一手ドリル操作ボタン
+  document.getElementById('drillRevealBtn').addEventListener('click', revealDrillAnswer);
+  document.getElementById('drillNextProblemBtn').addEventListener('click', goToNextDrillProblem);
+  document.getElementById('exitDrillBtn').addEventListener('click', () => {
+    exitDrillMode(true);
+    showToast('次の一手ドリルを終了しました');
+  });
+
+  // 複数KIF一括分析モーダル操作
+  const batchModal = document.getElementById('batchModal');
+  const batchInput = document.getElementById('batchKifInput');
+  const batchDropZone = document.getElementById('batchDropZone');
+
+  document.getElementById('openBatchModalBtn').addEventListener('click', () => {
+    batchModal.classList.remove('hidden');
+  });
+  document.getElementById('closeBatchModalBtn').addEventListener('click', () => {
+    batchModal.classList.add('hidden');
+  });
+
+  batchDropZone.addEventListener('click', () => batchInput.click());
+  batchInput.addEventListener('change', (e) => {
+    handleBatchFilesSelected(e.target.files);
+    batchInput.value = '';
+  });
+
+  batchDropZone.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    batchDropZone.classList.add('bg-emerald-100');
+  });
+  batchDropZone.addEventListener('dragleave', () => {
+    batchDropZone.classList.remove('bg-emerald-100');
+  });
+  batchDropZone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    batchDropZone.classList.remove('bg-emerald-100');
+    if (e.dataTransfer && e.dataTransfer.files) {
+      handleBatchFilesSelected(e.dataTransfer.files);
+    }
+  });
+
+  document.getElementById('recalcBatchBtn').addEventListener('click', () => {
+    renderBatchAnalytics();
+    showToast('対局者名フィルタを反映して再集計しました');
+  });
+
+  document.getElementById('clearBatchBtn').addEventListener('click', () => {
+    app.batchGames = [];
+    document.getElementById('batchFileCountLabel').textContent = '現在 0 局読み込み済み';
+    renderBatchAnalytics();
+    showToast('一括分析データをクリアしました');
+  });
+
+  // weakness stats panel + 4-type drill generation wiring (app/drills.js)
+  if (window.ShogiDrills && typeof ShogiDrills.wire === 'function') ShogiDrills.wire();
+});
+</script>
+</body>
+</html>
+
